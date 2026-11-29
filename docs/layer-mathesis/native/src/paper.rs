@@ -399,6 +399,10 @@ pub fn fill(layer: &Layer, root: &Path, args: Fill<'_>) -> Result<()> {
     for name in strings(&layer.rules()?["empty_media"])? {
         write(&book_dir.join(name).join(".gitkeep"), "")?;
     }
+    write_json(
+        &book_dir.join("viz/visualizations.json"),
+        &value!({"version":1,"visualizations":[]}),
+    )?;
     let mut mapping = value!({"book":args.slug,"work":work["work"],"version":work["current_version"],"titles":{"zh":args.title_zh,"en":args.title_en},"stage":"skeleton","results":{},"pending_claims":p.nodes.iter().map(|n| n["identity"].clone()).collect::<Vec<_>>()});
     if let Some(reason) = args.short_slug_reason {
         mapping["short_slug_reason"] = value!(reason);

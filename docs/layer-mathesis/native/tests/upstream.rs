@@ -119,6 +119,13 @@ fn real_catalog_projection_fill_and_zenodo_preserve_original_bytes_when_supplied
         short_slug_reason: None,
     };
     paper::fill(&layer(), root, args).unwrap();
+    fs::copy(
+        source_root().join("trureturing.lock.json"),
+        root.join("trureturing.lock.json"),
+    )
+    .unwrap();
+    // A newly imported skeleton must satisfy the actual external book contract.
+    command_ok(tbook(root, &["check", "--offline"]).unwrap());
     for name in strings(&p.manifest["generated_paths"]).unwrap() {
         assert_eq!(
             paper::catalog_bytes(root, &name).unwrap(),

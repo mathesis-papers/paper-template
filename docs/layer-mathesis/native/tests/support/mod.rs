@@ -95,6 +95,11 @@ pub fn fixture() -> tempfile::TempDir {
     for n in ["figures", "viz", "films", "slides", "assets"] {
         put(root, &format!("books/adapter-fixture/{n}/.gitkeep"), "");
     }
+    save(
+        root,
+        "books/adapter-fixture/viz/visualizations.json",
+        &v!({"version":1,"visualizations":[]}),
+    );
     let names = [
         "paper.json",
         "CITATION.cff",
@@ -172,9 +177,9 @@ pub fn copy_tree(source: &Path, dest: &Path) {
             continue;
         }
         let target = dest.join(name);
-        if path.is_dir() {
-            fs::create_dir_all(target).unwrap();
-        } else if path.is_file() {
+        if path.is_file() {
+            // Create parents only for copied files. Otherwise an ignored cache
+            // can leave an untracked empty directory in the installed snapshot.
             fs::create_dir_all(target.parent().unwrap()).unwrap();
             fs::copy(&path, &target).unwrap();
         }

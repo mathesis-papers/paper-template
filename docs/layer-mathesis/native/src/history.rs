@@ -53,8 +53,9 @@ pub fn files(root: &Path, work: &str) -> Result<Value> {
         if path.is_file() || fs::symlink_metadata(&path)?.file_type().is_symlink() {
             actual.insert(name.clone());
         } else if path.is_dir() {
+            let prefix = format!("{name}/");
             require(
-                hashes.keys().any(|n| n.starts_with(&(name + "/"))),
+                hashes.keys().any(|n| n.starts_with(&prefix)),
                 "unlisted collection-history directory",
             )?;
         }
