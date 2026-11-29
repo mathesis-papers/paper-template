@@ -1,7 +1,7 @@
 # Publisher and conversion pipeline
 
 An existing collection may be migrated to authored reading with the catalog's
-local `promote_content.py` preparation command. Mathesis layer 0.7.0 retains
+local native collection-promotion preparation command. Mathesis layer 0.7.0 retains
 its publisher-owned `versions/vN/` snapshots using
 `.mathesis/collection-history.json`. The source commit and every original byte
 are preserved, along with root PDF/source URLs and old language reading links.
@@ -28,12 +28,12 @@ Run the publisher adapter with explicit paper slug and titles. These are
 parameters supplied by the publisher, not placeholders to edit by hand:
 
 ```sh
-python3 docs/layer-mathesis/scripts/paper.py fill \
+bash docs/layer-mathesis/mathesis fill \
   --input /path/to/catalog-output/papers/PAPER-REPOSITORY \
   --slug PAPER-SLUG --title-zh 'PUBLISHER CHINESE TITLE' \
   --title-en 'EXACT RECORDED TITLE' \
   --repository mathesis-papers/PAPER-REPOSITORY
-python3 docs/layer-mathesis/scripts/paper.py check
+bash docs/layer-mathesis/mathesis check
 ./tbook check
 ```
 
@@ -99,7 +99,7 @@ are complete, the agent removes skeleton comments, maps every claim and sets
 `stage = "complete"`. Then run:
 
 ```sh
-python3 docs/layer-mathesis/scripts/paper.py check --complete
+bash docs/layer-mathesis/mathesis check --complete
 ./tbook check
 ./tbook build all
 ```
@@ -140,7 +140,7 @@ in `files.json` identify the upload bytes; manuscript paths are preserved under
 It is uploaded as a build artifact only. You can prepare it locally:
 
 ```sh
-python3 docs/layer-mathesis/scripts/paper.py zenodo \
+bash docs/layer-mathesis/mathesis zenodo \
   --tag "$PAPER_RELEASE_TAG" --output build/zenodo
 ```
 
@@ -152,22 +152,29 @@ or create a new version. The Zenodo–GitHub automatic release integration stays
 off to avoid a second DOI authority. The payload preparation is not authorization
 to publish; validate the current API contract before adding that separate step.
 
-Local integration checks use an existing rendered projection, without network:
+Native regression checks use the actual external tbook and Pandoc interfaces.
+The additional real-projection replay accepts an existing rendered projection:
 
 ```sh
+export CARGO_TARGET_DIR="$PWD/.cache/mathesis-native-target"
 MATHESIS_TEST_UPSTREAM=/path/to/upstream-with-written-proof \
 MATHESIS_TEST_PAPER=/path/to/catalog-output/papers/PAPER-REPOSITORY \
-  python3 -m unittest discover -s docs/layer-mathesis/tests
+  cargo test --locked --manifest-path docs/layer-mathesis/native/Cargo.toml --jobs 1
 ```
+
+The optional real-projection test prints its missing-input reason when
+`MATHESIS_TEST_PAPER` is absent. Structural fixtures carry no mathematical
+assertion, real admission, receipt or credit. They cannot substitute for the
+caller's real current-paper replay and publication gates.
 
 ## Layout and run records (0.5.0)
 
 [LAYOUT.md](LAYOUT.md) defines the four zones for every paper repository.
-Run `paper.py tidy --dry-run` then `paper.py tidy --apply` for a legacy tree;
+Run `mathesis tidy --dry-run` then `mathesis tidy --apply` for a legacy tree;
 archive destinations must be outside the repository. Paper-sync first condenses
 the statement comparison into `.mathesis/REVIEW.md`. Tidy preserves paper-record
-bytes and the selected book. Run `paper.py front` when integration metadata or
-publication routes change. `paper.py check --layout-only` isolates the layout
+bytes and the selected book. Run `mathesis front` when integration metadata or
+publication routes change. `mathesis check --layout-only` isolates the layout
 check from unresolved upstream evidence gates. Preparation logs, validation
 dumps, handoffs, one-off scripts and builds never enter commits.
 
@@ -181,7 +188,7 @@ registrations, not proof receipts or live completion claims. Do not infer
 coverage from a closed issue. Main-site deployment and materials discovery must
 be enabled independently of paper Pages publication.
 
-Before a model run, use the catalog's `scripts/plan_content.py` against the local
+Before a model run, use the catalog's native content-plan control against the local
 paper and built site. Its stable paper/source and story-dependent media keys
 identify missing work. It neither executes a model nor marks content as
 mathematically verified. The upstream skills remain the content producer's
@@ -221,3 +228,84 @@ only for an eligible author-confirmed target, the existing independent receipt
 route. These are future tasks; no deployment, receipt or points are produced by
 this layer documentation. Reuse reviewed content and generate only missing
 products. Do not build a second queue, renderer or admission/credit authority.
+
+## Native runtime and caller closure (0.8.0)
+
+The Mathesis-owned runtime is the independent Rust crate in `native/`, with its
+committed `Cargo.lock`. The installed entrypoint is `bash docs/layer-mathesis/mathesis`.
+Run it from the paper checkout, or pass global `--root /absolute/paper/checkout`.
+The normal default is the launcher's repository; `site` always defaults to the
+hook's cwd and ignores a stale `TBOOK_ROOT`. No Python adapter is selected on
+errors, old layer pins or missing executables.
+
+| Retired production path / caller | Native command and preserved behavior |
+|---|---|
+| `scripts/paper.py fill`; catalog publisher and serial-content preparation | `mathesis fill --input DIR --slug SLUG --title-zh TEXT --title-en TEXT --repository OWNER/REPO [--short-slug-reason TEXT]`; frozen projection/hash/CFF/node checks, collision refusal, external example archive, bilingual skeleton, academic PDF default, original publisher identity |
+| `scripts/paper.py front`; authored-content and collection promotion | `mathesis front`; unchanged hashed catalog prefix, deterministic repository guide and reviewed mapping context |
+| `scripts/paper.py check`; consistency, agent/preparation and release callers | `mathesis check [--complete]`, or `mathesis check --layout-only`; installed ownership manifests, complete frozen inventory, every claim accounted for, both editions' claim/GID/verdict/request mapping, sole review record and release readiness |
+| `scripts/paper.py tidy`; legacy-tree repairs | `mathesis tidy --dry-run`, then `mathesis tidy --apply [--archive FRESH-EXTERNAL-DIR]`; same plan, protected records/content/machinery/history, reversible external archive and explicit owner repairs |
+| `scripts/site.py` and the old embedded Python post-build bootstrap | `mathesis site [--out DIR]`; guarded hook or `--strict` for explicit emission; existing site/film output discovery, relative root redirect, deterministic `mathesis.materials.v1`, real nonempty outputs only |
+| `scripts/collection_history.py` | `history` Rust module; `mathesis history --work WORK [--out DIR]` checks/copies immutable version inventories without adding coverage/credit |
+| `scripts/mathesis_requests.py` | `requests` Rust module; `mathesis requests [--mapping FILE]` emits sorted deduplicated canonical issue links, with same-result duplicate proof solicitation refused |
+| `scripts/media_pages.py` | `media` Rust module under `site`; preserve original players, exact source links, language controls, story and download bytes; refuse ambiguous duration/source headings |
+| Four legacy layer migration implementations | `mathesis migrate --version 0.3.0|0.3.1|0.5.0|0.6.0|0.8.0|all`; only versioned external tbook ABI bridges remain in Python |
+| Installed update/operator path | `mathesis update-layer [--source SOURCE] [--to REF] [--dry-run]`; delegates ownership/conflict/download decisions to the released `tbook template update --layer mathesis`, then invokes the newly installed native checker. `./tbook template install/update` also runs native migrations through its existing ABI |
+| Zenodo workflow and local payload preparation | `mathesis zenodo --tag TAG --output NEW-DIR`; complete check first, exact frozen upload files and catalog README prefix, original authors/affiliations and existing DOI/concept DOI; no network deposit or secret |
+
+`mathesis` in the table abbreviates the installed Bash entrypoint above; it does
+not assume a globally installed command. The five old Python runtime modules
+and their import-based tests are retired. The durable README delimiter still
+contains the historical text `paper.py front`: those exact bytes are consumed
+by existing catalog readers and remain a data framing contract. The legacy
+hook command arrays in `native/legacy-site-hooks.json` are compared as inert
+migration data; no embedded Python is executed by native production controls.
+
+The launcher checks `runtime-identity` against the installed Cargo manifest,
+lockfile, build script, embedded legacy-hook data and every runtime Rust source.
+`MATHESIS_LAYER_BIN=/absolute/mathesis-layer` may supply a prebuilt binary only
+with that exact identity. Otherwise the launcher builds a locked release binary,
+one compiler job, under ignored `.cache/mathesis-layer/<source digest>/`.
+`MATHESIS_LAYER_NO_BUILD=1` makes a missing binary fail explicitly. Concurrent
+builds use a portable directory lock; an existing lock reports the wait/recovery
+condition and is never guessed stale from its age.
+
+The existing upstream container deliberately has no compiler. When Cargo is
+absent, the launcher reuses or bootstraps an isolated toolchain under ignored
+`.cache/mathesis-rust/`; it does not alter the user's shell profile or upstream
+image. The rustup 1.28.2 installer is downloaded over HTTPS and checked against
+host-specific SHA-256 values in the launcher, then installs Rust 1.91.1 with the
+minimal profile. Linux x86-64/ARM64 and macOS x86-64/ARM64 are supported. A C
+linker is required for a source build; unsupported hosts or unavailable build
+dependencies report an actionable error and can use the matching prebuilt binary.
+Nothing compiles as part of a skip for an absent layer. Published runtime
+artifacts, if supplied later, must be built from the admitted exact source and
+retain this source-identity check; no unverified release URL is invented here.
+
+The layer uses the **actual** upstream `./tbook check --offline`, `./tbook books`
+and `./tbook requests --json` interfaces. The normal layer check invokes them;
+release/production gates still run online `./tbook check` separately. Pandoc's
+published JSON AST exposes chapter links and fenced-div attributes for the
+additional Mathesis mapping checks. The installed engine owns parsing/evidence
+policy and bilingual parity; Rust does not import its Python model or assume a
+nonexistent complete-model JSON CLI. A cross-check between Pandoc and tbook's
+written-proof inventories refuses an ambiguous interpretation. `PANDOC` or PATH
+may select the existing executable; discovery also recognizes the binary shipped
+by the existing pypandoc dependency in normal virtualenv/container locations.
+Missing capabilities or unexpected schemas fail instead of dropping a check.
+No Markdown/HTML renderer, Lean installation or second theorem policy is added.
+Mechanical mapping checks still require a separate substantive statement review.
+
+The change affects the two **layer-owned** workflows only: `Mathesis paper
+consistency` now tests the Rust adapter and applies the same layout/identity/book
+gates; `Mathesis Zenodo payload` builds Rust and prepares artifacts after the
+same complete/online tbook gates. Their Ubuntu runner, triggers, permissions,
+secret boundary, timeout and publication behavior are preserved. The unchanged
+upstream Pages, release, template-sync and build workflows consume the native
+hook through `site.toml` after migration; upstream code/CI, branch protection and
+required-check names are unchanged. Catalog publisher/serial-content/hosted
+callers must select the admitted layer pin and invoke this command rather than
+an old `.py` path. Do not switch those source pins before the native CI and
+real-projection replay pass. This layer source was compared with production
+pins `11468fdb` (before history/request/media additions), `88758` (same runtime
+interfaces as the current base) and current main base `7aef55e8`; the independent
+unmerged layout checkout was not used or changed.

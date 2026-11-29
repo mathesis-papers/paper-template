@@ -15,18 +15,28 @@ jobs:
     if: github.repository != 'mathesis-papers/paper-template'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/mathesis-native-target
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@1.91.1
+      - name: Prepare the native adapter and external book dependencies
+        run: |
+          python -m pip install -r requirements.txt
+          echo "PANDOC=$(python -c 'import pypandoc; print(pypandoc.get_pandoc_path())')" >> "$GITHUB_ENV"
+          cargo build --locked --manifest-path docs/layer-mathesis/native/Cargo.toml --release --jobs 1
+          echo "MATHESIS_LAYER_BIN=$CARGO_TARGET_DIR/release/mathesis-layer" >> "$GITHUB_ENV"
+          echo 'MATHESIS_LAYER_NO_BUILD=1' >> "$GITHUB_ENV"
       - name: Validate the complete book and prepare exact frozen files
         env:
           PAPER_RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          python3 docs/layer-mathesis/scripts/paper.py check --complete
+          bash docs/layer-mathesis/mathesis check --complete
           ./tbook check
-          python3 docs/layer-mathesis/scripts/paper.py zenodo --tag "$PAPER_RELEASE_TAG" --output build/zenodo
+          bash docs/layer-mathesis/mathesis zenodo --tag "$PAPER_RELEASE_TAG" --output build/zenodo
       - uses: actions/upload-artifact@v6
         with:
           name: mathesis-zenodo-payload

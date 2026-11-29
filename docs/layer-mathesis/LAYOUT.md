@@ -1,6 +1,6 @@
 # Mathesis paper repository layout
 
-This is the single layout contract, enforced by `scripts/paper.py check` in the
+This is the single layout contract, enforced by `mathesis check` in the
 layer consistency workflow. A selected paper has exactly four zones:
 
 | Zone | Paths | Writer |
@@ -42,7 +42,7 @@ as the README prefix, then append the deterministic layer repository guide.
 guide against its generator. The guide supplies site and per-language reading
 links, source slides and visualizations, comparison/status links and this zone
 map. The catalog prefix retains title, original authors, abstract, DOI, licence,
-Mathesis page and public formalization status. `paper.py front` refreshes only
+Mathesis page and public formalization status. `mathesis front` refreshes only
 the generated front. Zenodo preparation exports the original catalog prefix,
 so the frozen upload bytes continue to match the catalog manifest.
 
@@ -78,9 +78,9 @@ in upstream §6 addresses git merges, which bring every template file across;
 that mechanism is not used for Mathesis papers. Tests exercise a real local
 template update to ensure an absent example remains absent.
 
-The 0.5.0 migration previews `paper.py tidy --dry-run` and refreshes the front;
+The 0.5.0 migration previews `mathesis tidy --dry-run` and refreshes the front;
 it does not silently remove repository-owned work during a template update.
-Run `paper.py tidy --apply` once to move violations into a newly created archive
+Run `mathesis tidy --apply` once to move violations into a newly created archive
 **outside** the repository (or choose an external `--archive`). Dry-run writes
 nothing. Both modes show the same plan. Tidy preserves the selected book and
 all paper-record files, even when they violate a rule, and reports the repairs

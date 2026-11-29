@@ -1,21 +1,14 @@
-"""Enable film source directories and refresh the generated paper front."""
-import importlib.util
+"""External tbook migration ABI bridge; all policy and effects are native Rust."""
 import json
 from pathlib import Path
+import subprocess
+import tempfile
 
 
 def migrate(root):
-    root = Path(root)
-    mapping = root / ".mathesis/book.json"
-    if not mapping.is_file():
-        return []
-    slug = json.loads(mapping.read_text())["book"]
-    directory = root / "books" / slug / "films"
-    directory.mkdir(exist_ok=True)
-    if not any(directory.iterdir()):
-        (directory / ".gitkeep").touch()
-    spec = importlib.util.spec_from_file_location("mathesis_paper", root / "docs/layer-mathesis/scripts/paper.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.front(root)
-    return ["Enabled film sources and refreshed the paper repository guide."]
+    launcher = Path(__file__).resolve().parents[1] / "mathesis"
+    with tempfile.TemporaryDirectory(prefix="mathesis-migration-abi-") as tmp:
+        notes = Path(tmp) / "notes.json"
+        subprocess.run(["bash", str(launcher), "--root", str(root), "migrate", "--version", "0.6.0",
+                        "--notes-output", str(notes)], check=True)
+        return json.loads(notes.read_text(encoding="utf-8"))
