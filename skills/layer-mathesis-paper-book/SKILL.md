@@ -8,7 +8,7 @@ description: Explain one frozen Mathesis paper as a bilingual story understandab
 Read `docs/layer-mathesis/LAYOUT.md` for the fixed repository layout.
 Zone 2 only: `books/<slug>/` text and book metadata. Ask paper-sync to update
 the integration mapping and review; do not edit zone 1 frozen records or zone 3
-machinery. Refresh the generated zone 4 README with `paper.py front`.
+machinery. Refresh the generated zone 4 README with `bash docs/layer-mathesis/mathesis front`.
 
 Never commit preparation logs, validation dumps, evidence archives, handoff
 notes, one-off scripts or built outputs anywhere. Keep run records in the

@@ -12,7 +12,7 @@ compared declaration (or none), full inspected commit and concise scope using
 the LAYOUT.md table. Delete superseded review copies only after their relevant
 comparisons are retained here. Never edit frozen publisher records or their
 hashes. Zone 2 identity/evidence attributes may be synchronized with the mapping;
-refresh the generated zone 4 README using `paper.py front`. Zone 3 is template-owned.
+refresh the generated zone 4 README using `bash docs/layer-mathesis/mathesis front`. Zone 3 is template-owned.
 
 Never commit preparation logs, validation dumps, evidence archives, handoff
 notes, one-off scripts or built outputs anywhere. Keep run records in the
@@ -62,8 +62,8 @@ work/version/claim identity, target digest, statement, receipt and attribution
 against that projection before carrying a mapping forward. Similar text is not
 identity. Keep absent or changed claims pending until reconciled.
 
-Run `python3 docs/layer-mathesis/scripts/paper.py front`, then
-`python3 docs/layer-mathesis/scripts/paper.py check` and `./tbook check`.
+Run `bash docs/layer-mathesis/mathesis front`, then
+`bash docs/layer-mathesis/mathesis check` and `./tbook check`.
 For release use `check --complete`; pending claims or a skeleton must stop release
 preparation. Report semantic mismatches explicitly: the mechanical check validates
 identity, hashes and mapping consistency, not mathematical equivalence.

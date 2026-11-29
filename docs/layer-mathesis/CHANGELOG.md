@@ -1,5 +1,11 @@
 # Mathesis layer changelog
 
+## 0.8.0
+
+- Replace the five Mathesis Python runtime modules with a locked native Rust paper/site/history/request/media adapter. Preserve frozen catalog bytes, identities, review records, old reading addresses and Zenodo payload behavior.
+- Move versioned migration decisions into Rust, retaining only the released tbook updater ABI bridges. Recognize both historical hook commands and preserve customized hooks for explicit integration.
+- Add a source-bound native launcher with isolated container bootstrap, migrate the layer workflows/skills, and port regression and real external-interface replay tests. Upstream machinery and publication authority are unchanged.
+
 ## [0.7.6] - 2026-11-20
 
 - Make the LaTeX manuscript template general for papers and short notes. Standardize A4 typography and common mathematical environments while leaving sections, length and coverage tables to the argument. Support DOI, arXiv, ISBN and stable web-source references, with either an inline bibliography or BibTeX. Our own short notes use the template as their default reference.

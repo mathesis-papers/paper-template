@@ -24,7 +24,7 @@ An agent updates its result mapping with the book, never catalog verification.
 Paper-sync owns the sole `.mathesis/REVIEW.md` statement comparison, with verdict,
 compared declaration, full inspected commit and scope per result. Run records
 belong in workflow artifacts or outside the repository; never commit them.
-Run `paper.py front`, the layer check and `./tbook check` after each conversion or sync.
+Run `bash docs/layer-mathesis/mathesis front`, the layer check and `./tbook check` after each conversion or sync.
 
 The Mathesis layer maintains the academic-paper editorial policy independently
 of the upstream monograph style. Story and plain-language explanation are one

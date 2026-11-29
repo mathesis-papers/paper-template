@@ -1,5 +1,5 @@
 [
-  "python3",
+  "bash",
   "-c",
-  "from pathlib import Path\nimport runpy\nscript = Path(\"docs/layer-mathesis/scripts/site.py\")\nif script.is_file():\n    runpy.run_path(str(script), run_name=\"__main__\")\nelse:\n    print(\"Mathesis post-build skipped: layer script is absent from repository being built\")\n"
+  "if [ -f docs/layer-mathesis/mathesis ]; then exec bash docs/layer-mathesis/mathesis site; else printf '%s\\n' 'Mathesis post-build skipped: layer launcher is absent from repository being built'; fi"
 ]

@@ -10,25 +10,34 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/mathesis-native-target
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Test the layout and publisher adapter
+      - uses: dtolnay/rust-toolchain@1.91.1
+        with:
+          components: rustfmt
+      - name: Install the existing external book and Pandoc dependencies
         run: |
-          if [ -f paper.json ]; then
-            MATHESIS_TEST_PAPER="$PWD" python3 -m unittest discover -s docs/layer-mathesis/tests
-          else
-            python3 -m unittest discover -s docs/layer-mathesis/tests
-          fi
+          python -m pip install -r requirements.txt
+          echo "PANDOC=$(python -c 'import pypandoc; print(pypandoc.get_pandoc_path())')" >> "$GITHUB_ENV"
+      - name: Check and test the native layer
+        run: |
+          cargo fmt --manifest-path docs/layer-mathesis/native/Cargo.toml --all --check
+          if [ -f paper.json ]; then export MATHESIS_TEST_PAPER="$PWD"; fi
+          cargo test --locked --manifest-path docs/layer-mathesis/native/Cargo.toml --jobs 1
+          echo "MATHESIS_LAYER_BIN=$CARGO_TARGET_DIR/debug/mathesis-layer" >> "$GITHUB_ENV"
+          echo 'MATHESIS_LAYER_NO_BUILD=1' >> "$GITHUB_ENV"
       - name: Check four-zone layout, paper record and bilingual book mapping
         run: |
-          python3 docs/layer-mathesis/scripts/paper.py check --layout-only
+          bash docs/layer-mathesis/mathesis check --layout-only
           if [ ! -f paper.json ]; then
             ./tbook template manifest --layer mathesis --check
             echo 'Layer source: publisher has not selected a paper.'
             exit 0
           fi
-          python3 docs/layer-mathesis/scripts/paper.py check
+          bash docs/layer-mathesis/mathesis check
           ./tbook check
