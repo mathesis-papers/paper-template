@@ -1,5 +1,10 @@
 # Mathesis layer changelog
 
+## 0.8.1
+
+- Opt selected papers into paper-owned Lean proof support through the Mathesis Rust proof harness. Add bilingual contribution guidance and an optional proof-target panel on the book landing page.
+- Preserve authored targets, proofs and proof workflow files during layer upgrades. Keep original paper files and their existing hashes in the publisher's frozen inventory.
+
 ## 0.8.0
 
 - Replace the five Mathesis Python runtime modules with a locked native Rust paper/site/history/request/media adapter. Preserve frozen catalog bytes, identities, review records, old reading addresses and Zenodo payload behavior.

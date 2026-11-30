@@ -172,6 +172,36 @@ fn generated_inventory_does_not_bless_other_zones_or_missing_files() {
     save(t.path(), ".mathesis/generated.json", &m);
     assert!(errors(t.path()).contains("duplicated"));
 }
+
+#[test]
+fn author_owned_proof_area_is_outside_frozen_inputs_and_survives_front_refresh() {
+    let t = fixture();
+    let root = t.path();
+    let proof = "lean/proofs/sample/Solution.lean";
+    put(root, proof, "-- Structural file fixture\n");
+    assert_eq!(errors(root), "");
+    let before = snapshot(root);
+    paper::front(root).unwrap();
+    assert_eq!(snapshot(root), before);
+
+    let mut manifest = json(&root.join(".mathesis/generated.json")).unwrap();
+    manifest["generated_paths"]
+        .as_array_mut()
+        .unwrap()
+        .push(v!(proof));
+    manifest["sha256"][proof] = v!(digest(&root.join(proof)).unwrap());
+    save(root, ".mathesis/generated.json", &manifest);
+    assert!(errors(root).contains("cannot claim content"));
+    assert!(paper::projection(&layer(), root).is_err());
+
+    put(root, "lean/proofs/sample/preparation.log", "fixture");
+    let (moves, protected) = layout::tidy(&layer(), root, false, None).unwrap();
+    assert!(moves.is_empty());
+    assert!(protected
+        .iter()
+        .any(|(name, _)| name == "lean/proofs/sample/preparation.log"));
+}
+
 #[test]
 fn frozen_prefix_and_generated_guide_are_separate_fences() {
     let t = fixture();

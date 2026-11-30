@@ -10,6 +10,12 @@ layer consistency workflow. A selected paper has exactly four zones:
 | 3 · Machinery | Upstream `template.toml` managed paths and installed layer managed paths | Template/layer maintainers, through `tbook template update`. Excluded namespaces are not permission to add local files: `docs/project/` and local skills are outside this layout. Managed files must be listed in the corresponding template manifest. |
 | 4 · Repository front | `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSE`, `PROJECT.md`, `site.toml`, `trureturing.lock.json`, `template.d/` | Publisher generates the README; maintainers configure the remaining front through the existing publisher/template interfaces. `template.d/` contains only installed layer configurations and manifests. |
 
+The selected paper's content zone also supports an optional author-owned
+`lean/` directory. Install it with the native proof harness. Its two exported
+workflows, `paper-proof.yml` and `paper-publish.yml` under `.github/workflows/`,
+belong to that paper. The proof area and these workflow files stay outside the
+template and frozen publisher manifests. See [the contribution guide](CONTRIBUTE.md).
+
 No other root entry is allowed. Git administrative data and ignored local
 build/dependency directories are working files, not a fifth committed zone.
 The checker inspects tracked files **and unignored new files**, including files
@@ -73,6 +79,7 @@ built-output limits still apply to machinery. Author figure generators and
 their canonical SVGs are content, as required by upstream; rendered PDF/EPUB,
 video, archives and presentation binaries are outputs. No file may exceed
 2 MiB, except `paper.pdf`, `source.archive` and frozen files under `manuscript/`.
+The proof harness allows up to 32 MiB for `lean/targets.json`.
 
 ## Upgrades and migration to 0.5.0
 
@@ -93,7 +100,8 @@ nothing. Both modes show the same plan. Tidy preserves the selected book and
 all paper-record files, even when they violate a rule, and reports the repairs
 their owners must make. Upstream `books/example-*` are the explicit migration
 exception: they move to the external archive. Other extra books remain protected.
-Tidy also preserves machinery listed in template manifests. It never renames a
+Tidy also preserves the paper's proof area and workflows and the machinery
+listed in template manifests. It never renames a
 book, changes hashes, rewrites claims or creates a review. Before archiving
 `docs/project/`, paper-sync must condense any statement review into the sole
 `.mathesis/REVIEW.md`. Rerun check after the publisher/author repairs. Repeating

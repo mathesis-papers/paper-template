@@ -89,9 +89,17 @@ pub fn migrate(layer: &Layer, root: &Path, version: &str) -> Result<Vec<String>>
             notes.push("All Mathesis runtime policy is native Rust. Legacy updater hooks are external tbook ABI bridges only; no Python runtime fallback remains.".into());
             Ok(notes)
         }
+        "0.8.1" => {
+            if root.join("paper.json").is_file() {
+                paper::front(root)?;
+            }
+            Ok(vec![
+                "Added proof contribution links to the paper repository guide.".into(),
+            ])
+        }
         "all" => {
             let mut notes = vec![];
-            for v in ["0.3.0", "0.3.1", "0.5.0", "0.6.0", "0.8.0"] {
+            for v in ["0.3.0", "0.3.1", "0.5.0", "0.6.0", "0.8.0", "0.8.1"] {
                 notes.extend(migrate(layer, root, v)?)
             }
             Ok(notes)

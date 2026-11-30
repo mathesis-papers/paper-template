@@ -1,4 +1,4 @@
-use crate::{history, paper, util::*};
+use crate::{history, paper, proof, util::*};
 use serde_json::{json as value, Value};
 use std::{
     collections::BTreeSet,
@@ -176,6 +176,19 @@ pub fn tree_entries(root: &Path, rules: &Value) -> Result<Vec<(PathBuf, String)>
         let has_tracked = tracked
             .iter()
             .any(|n| n == &name || n.starts_with(&(name.clone() + "/")));
+        if name == "lean/.proof-work"
+            && !has_tracked
+            && git
+            && Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(["check-ignore", "-q", "--", &name])
+                .status()?
+                .success()
+        {
+            iter.skip_current_dir();
+            continue;
+        }
         if local
             && !has_tracked
             && (!git
@@ -374,6 +387,7 @@ pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
         "books".to_owned(),
         ".mathesis".to_owned(),
         "formalization".to_owned(),
+        proof::AREA.to_owned(),
     ]);
     if selected {
         allowed.extend(strings(&rules["history_directories"])?);
@@ -433,18 +447,20 @@ pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
             || name == "source.archive"
             || name.starts_with("manuscript/")
             || historic;
-        if is_file
-            && !m.file_type().is_symlink()
-            && m.len()
-                > rules["size_limit"]
+        if is_file && !m.file_type().is_symlink() && !exempt {
+            let limit = if name == proof::REGISTRY {
+                proof::REGISTRY_SIZE_LIMIT
+            } else {
+                rules["size_limit"]
                     .as_u64()
                     .ok_or_else(|| invalid("layout size_limit missing"))?
-            && !exempt
-        {
-            add(
-                &name,
-                "all zones: exceeds 2 MiB; only paper.pdf and manuscript/ are exempt",
-            );
+            };
+            if m.len() > limit {
+                add(
+                    &name,
+                    &format!("all zones: exceeds {} MiB", limit / 1024 / 1024),
+                );
+            }
         }
         let suffix = path
             .extension()
@@ -498,6 +514,25 @@ pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
                     );
                 }
             }
+            proof::AREA => {
+                if !selected {
+                    add(&name, "paper proof support requires a selected paper");
+                }
+                if parts.len() == 1 && !m.is_dir() {
+                    add(&name, "the paper proof area must be a directory");
+                }
+                if parts.get(1) == Some(&".proof-work") {
+                    add(
+                        &name,
+                        "ignore the local proof workspace and keep it out of Git",
+                    );
+                }
+            }
+            _ if proof::workflow_path(&name) => {
+                if !selected || !m.is_file() {
+                    add(&name, "a selected paper owns this proof workflow file");
+                }
+            }
             ".mathesis" => {
                 if name != ".mathesis" && !contains(&rules, "record_metadata", &name) {
                     add(
@@ -546,7 +581,7 @@ pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
         if m.file_type().is_symlink() && !machine {
             add(
                 &name,
-                "zones 1–2 and 4 require real files/directories, not symlinks",
+                "paper-owned paths require real files/directories, not symlinks",
             );
         }
     }
@@ -639,6 +674,7 @@ pub fn tidy(
             || name.starts_with("formalization/")
             || name == "versions"
             || name.starts_with("versions/")
+            || proof::owned_path(&name)
             || record_path(&name, &rules)
             || entries.contains(&name)
             || contains(&rules, "front", &name)

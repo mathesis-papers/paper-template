@@ -4,6 +4,8 @@ One repository for one exact Mathesis paper version. This template has no select
 
 Authors can start from the [Mathesis LaTeX manuscript template](docs/layer-mathesis/MANUSCRIPT.md) for papers and short notes. Our own short notes use it as their default reference; sections and length follow the mathematical argument.
 
+Proof support is opt-in for each paper. [Contribute a proof or enable proof CI · 提交证明或启用证明 CI](docs/layer-mathesis/CONTRIBUTE.md)
+
 The upstream books template supplies the machinery; the Mathesis layer supplies the publisher adapter and the [enforced four-zone layout](docs/layer-mathesis/LAYOUT.md).
 
 Use [the publisher pipeline](docs/layer-mathesis/PIPELINE.md) to import a public projection with `bash docs/layer-mathesis/mathesis fill`. It creates the paper record, one bilingual content skeleton and a generated paper README. Upgrade with `tbook template update`; keep preparation run records outside the repository.

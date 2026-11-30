@@ -446,7 +446,7 @@ fn ordinary_layer_update_runs_native_migration_and_preserves_paper_bytes() {
     let text = fs::read_to_string(&cfg).unwrap();
     fs::write(
         &cfg,
-        text.replace("version = \"0.8.0\"", "version = \"0.7.6\""),
+        text.replace("version = \"0.8.1\"", "version = \"0.7.6\""),
     )
     .unwrap();
     let mut base = json(&root.join("template.d/mathesis.manifest.json")).unwrap();
@@ -462,7 +462,28 @@ fn ordinary_layer_update_runs_native_migration_and_preserves_paper_bytes() {
         text.replace(&current, &serde_json::to_string(&legacy[0]).unwrap()),
     )
     .unwrap();
-    let frozen = json(&root.join(".mathesis/generated.json")).unwrap();
+    let frozen_path = root.join(".mathesis/generated.json");
+    let frozen_bytes = fs::read(&frozen_path).unwrap();
+    let frozen = json(&frozen_path).unwrap();
+    let owned = [
+        ("lean/targets/sample/Target.lean", "-- target fixture\n"),
+        ("lean/proofs/sample/Solution.lean", "-- proof fixture\n"),
+        (
+            "lean/proofs/sample/Modules/Helper.lean",
+            "-- helper fixture\n",
+        ),
+        (
+            ".github/workflows/paper-proof.yml",
+            "name: Owned proof fixture\n",
+        ),
+        (
+            ".github/workflows/paper-publish.yml",
+            "name: Owned receipt fixture\n",
+        ),
+    ];
+    for (name, bytes) in owned {
+        put(root, name, bytes);
+    }
     let original: std::collections::BTreeMap<_, _> = strings(&frozen["generated_paths"])
         .unwrap()
         .iter()
@@ -511,7 +532,7 @@ fn ordinary_layer_update_runs_native_migration_and_preserves_paper_bytes() {
     command_ok(result);
     assert_eq!(
         paper::config(&root.join("template.d/mathesis.toml")).unwrap()["template"]["version"],
-        "0.8.0"
+        "0.8.1"
     );
     assert_eq!(
         paper::config(&site).unwrap()["site"]["post_build"],
@@ -520,6 +541,58 @@ fn ordinary_layer_update_runs_native_migration_and_preserves_paper_bytes() {
     assert!(!root.join("books/example-monograph").exists());
     for (name, bytes) in original {
         assert_eq!(paper::catalog_bytes(root, &name).unwrap(), bytes);
+    }
+    for (name, bytes) in owned {
+        assert_eq!(fs::read(root.join(name)).unwrap(), bytes.as_bytes());
+    }
+    assert_eq!(fs::read(frozen_path).unwrap(), frozen_bytes);
+}
+
+#[test]
+fn exported_paper_profile_fits_the_layer_without_rewriting_publisher_inputs() {
+    let Some(harness) = std::env::var_os("MATHESIS_TEST_PAPER_HARNESS") else {
+        eprintln!("paper proof export replay requires caller-supplied MATHESIS_TEST_PAPER_HARNESS");
+        return;
+    };
+    let harness = std::path::PathBuf::from(harness).canonicalize().unwrap();
+    let t = fixture();
+    let root = t.path();
+    install_external_engine(root);
+    let before = snapshot(root);
+    let revision = "a".repeat(40);
+    let install = || {
+        command_ok(
+            Command::new(&harness)
+                .current_dir(root)
+                .args([
+                    "paper-init",
+                    ".",
+                    "mathesis-papers/adapter-fixture",
+                    "main",
+                    &revision,
+                    "mathlib",
+                ])
+                .output()
+                .unwrap(),
+        );
+    };
+    install();
+    assert_eq!(errors(root), "");
+    let registry = json(&root.join("lean/targets.json")).unwrap();
+    assert_eq!(registry["harness_revision"], revision);
+    assert_eq!(registry["targets"], v!({}));
+    assert!(registry["primary"].is_null());
+
+    put(
+        root,
+        "lean/proofs/sample/Solution.lean",
+        "-- file fixture\n",
+    );
+    let installed = snapshot(root);
+    install();
+    assert_eq!(snapshot(root), installed);
+    for (name, bytes) in before {
+        assert_eq!(fs::read(root.join(name)).unwrap(), bytes);
     }
 }
 

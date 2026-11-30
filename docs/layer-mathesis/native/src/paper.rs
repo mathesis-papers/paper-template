@@ -1,7 +1,7 @@
 use crate::{
     book, history,
     layout::{self, Layer},
-    requests,
+    proof, requests,
     util::*,
 };
 use serde_json::{json as value, Value};
@@ -217,7 +217,12 @@ pub fn front_bytes(root: &Path) -> Result<Vec<u8>> {
             media.push(format!("[{label}]({base}{selected}/{directory}/) ([sources](books/{selected}/{directory}/))"));
         }
     }
-    let mut guide = vec!["".to_owned(), "## Reading and materials".into(), "".into(), format!("[Paper site]({base}) · [Frozen PDF](paper.pdf) · [Citation](CITATION.cff)"), "".into(), format!("[中文阅读]({base}{selected}/zh/) · [Read in English]({base}{selected}/en/)"), "".into(), if media.is_empty() { "Media sources have not been prepared yet.".into() } else { media.join(" · ") }, "".into(), format!("These are publication routes; available built materials are inventoried in [mathesis-materials.json]({base}mathesis-materials.json)."), "".into(), "## Book and formalization".into(), "".into(), "Catalog formalization status above is separate from the statement comparisons below. A nearby declaration does not verify the complete written result.".into(), "".into(), "| Book result | Comparison with formal base | Compared declaration |".into(), "|---|---|---|".into()];
+    let proof_entry = format!(
+        "[Proof contributions · 证明贡献]({}) · [Mathesis task pool · 总任务榜]({})",
+        proof::GUIDE,
+        proof::BOARD,
+    );
+    let mut guide = vec!["".to_owned(), "## Reading and materials".into(), "".into(), format!("[Paper site]({base}) · [Frozen PDF](paper.pdf) · [Citation](CITATION.cff)"), "".into(), format!("[中文阅读]({base}{selected}/zh/) · [Read in English]({base}{selected}/en/)"), "".into(), proof_entry, "".into(), if media.is_empty() { "Media sources have not been prepared yet.".into() } else { media.join(" · ") }, "".into(), format!("These are publication routes; available built materials are inventoried in [mathesis-materials.json]({base}mathesis-materials.json)."), "".into(), "## Book and formalization".into(), "".into(), "Catalog formalization status above is separate from the statement comparisons below. A nearby declaration does not verify the complete written result.".into(), "".into(), "| Book result | Comparison with formal base | Compared declaration |".into(), "|---|---|---|".into()];
     let results = object(&mapping["results"])?;
     for (id, row) in results {
         let gid = row["compared_public_gid"]
@@ -248,7 +253,7 @@ pub fn front_bytes(root: &Path) -> Result<Vec<u8>> {
 }
 pub fn front(root: &Path) -> Result<()> {
     if !root.join("paper.json").exists() {
-        write(&root.join("README.md"), "# Mathesis paper template\n\nOne repository for one exact Mathesis paper version. This template has no selected paper and no example books.\n\nThe upstream books template supplies the machinery; the Mathesis layer supplies the native publisher adapter and the [enforced four-zone layout](docs/layer-mathesis/LAYOUT.md).\n\nUse [the publisher pipeline](docs/layer-mathesis/PIPELINE.md) to import a public projection with `bash docs/layer-mathesis/mathesis fill`. It creates the paper record, one bilingual content skeleton and a generated paper README. Upgrade with `tbook template update`; keep preparation run records outside the repository.\n")?;
+        write(&safe(root, "README.md")?, format!("# Mathesis paper template\n\nOne repository for one exact Mathesis paper version. This template has no selected paper and no example books.\n\nProof support is opt-in for each paper. [Contribute a proof or enable proof CI · 提交证明或启用证明 CI]({}).\n\nThe upstream books template supplies the machinery. The Mathesis layer supplies the native publisher adapter and the [enforced four-zone layout](docs/layer-mathesis/LAYOUT.md).\n\nUse [the publisher pipeline](docs/layer-mathesis/PIPELINE.md) to import a public projection with `bash docs/layer-mathesis/mathesis fill`. It creates the paper record, one bilingual content skeleton and a generated paper README. Upgrade with `tbook template update` and keep preparation run records outside the repository.\n", proof::GUIDE))?;
     } else {
         let manifest = json(&root.join(".mathesis/generated.json"))?;
         require(

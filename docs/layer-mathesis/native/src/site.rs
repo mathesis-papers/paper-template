@@ -1,4 +1,4 @@
-use crate::{history, media, paper, requests, util::*};
+use crate::{history, media, paper, proof, requests, util::*};
 use serde_json::{json as value, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -210,10 +210,9 @@ pub fn emit(root: &Path, out: &Path) -> Result<Value> {
             redirects.push((page, text));
         }
     }
-    require(
-        safe(out, &format!("{selected}/index.html"))?.is_file(),
-        "book landing page is missing",
-    )?;
+    let landing = safe(out, &format!("{selected}/index.html"))?;
+    require(landing.is_file(), "book landing page is missing")?;
+    let proof_panel = proof::landing(root, &routing_repo, &landing)?;
     let index = safe(out, "index.html")?;
     let manifest_out = safe(out, "mathesis-materials.json")?;
     // Historical downloads must not collide with a current output destination.
@@ -232,6 +231,9 @@ pub fn emit(root: &Path, out: &Path) -> Result<Value> {
     }
     if let Some((page, text)) = adapted {
         write(&page, text)?;
+    }
+    if let Some(page) = proof_panel {
+        write(&landing, page)?;
     }
     let target = html(&format!("{selected}/"));
     write(&index,format!("<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url={target}\"><link rel=\"canonical\" href=\"{}\"><title>Mathesis paper</title><p><a href=\"{target}\">Open the paper</a></p></html>\n",html(&format!("{base}{selected}/"))))?;
