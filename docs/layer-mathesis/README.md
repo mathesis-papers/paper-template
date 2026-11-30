@@ -31,6 +31,7 @@ The authority split is exact:
 | Upstream books template | Tools, runtime, media contracts, output/build units, cache and publication mechanisms |
 | Mathesis layer | Adapter, integration checks, paper conversion skills and Zenodo artifact preparation |
 | Publisher / paper repository | Imported paper files, site/book metadata, bilingual exposition, result mapping and media |
+| Opted-in paper repository | Exact Lean target and source binding, pinned proof CI, proof files and original evidence under the [paper contribution protocol](CONTRIBUTE.md) |
 
 A paper-level source URL, a variant theorem or a PR does not establish an exact
 claim's independent verification. Never promote catalog status from book work.

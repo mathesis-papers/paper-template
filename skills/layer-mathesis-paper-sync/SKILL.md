@@ -73,3 +73,11 @@ existing mapping row as `formalization_request` with plain `label` and `url`.
 This also exposes requests for unbadged remarks when the paper has no DOI; it
 does not waive written-proof evidence rules or change verification/credit.
 An exactly covered row cannot request a duplicate proof. See `REQUESTS.md`.
+
+For paper-owned proof targets follow `docs/layer-mathesis/CONTRIBUTE.md`. The
+paper owner admits the exact source and Lean binding and installs the shared
+Rust harness. Keep the target and its proof under `lean/`. The layer exposes
+these targets in its own landing-page panel, with a link to Mathesis for
+original CI evidence. Use an ordinary text link for a written result that has
+no qualifying upstream written-proof badge. Preserve its mathematical type in
+the paper target registry and all existing upstream evidence rules.

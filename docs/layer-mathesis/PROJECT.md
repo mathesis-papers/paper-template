@@ -37,7 +37,12 @@ limits with concrete examples; preserve technical statements and evidence in
 clearly introduced sections. Slides and video derive from that same checked
 story. Keep original authors and prior literature credited.
 
-Use [REQUESTS.md](REQUESTS.md) when registering a formalization. Mark the Mathesis
+Use [CONTRIBUTE.md](CONTRIBUTE.md) for a paper-owned proof target. The paper
+maintainer admits the source binding, fixed Lean statement and CI policy. A
+proof-only PR uses the harness check for contribution eligibility. Keep proof
+files in `lean/` and retain the original CI evidence in the paper repository.
+
+Use [REQUESTS.md](REQUESTS.md) for the shared request route. Mark the Mathesis
 submission channel and exact paper version without taking credit for its
 original mathematics. Every contributor normally develops a focused branch in
 their own fork and submits it directly to upstream trureturing `dev` under its

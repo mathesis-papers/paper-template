@@ -58,6 +58,68 @@ fn materials_use_only_real_nonempty_outputs_and_stable_order() {
     put(out.path(), "adapter-fixture/en/index.html", "");
     assert_eq!(site::emit(t.path(), out.path()).unwrap()["reading"], v!({}));
 }
+
+#[test]
+fn paper_target_panel_keeps_source_kind_and_exact_evidence_links() {
+    let t = fixture();
+    let (out, _) = built(t.path());
+    let landing = "adapter-fixture/index.html";
+    put(
+        out.path(),
+        landing,
+        "<html><main>Existing book</main></html>",
+    );
+    let source = v!({"revision":"a".repeat(40), "path":"manuscript/a#b.tex", "sha256":"c".repeat(64),
+        "locator":"§1", "authors":["Source <author>"], "prior_credit":"Fixture source"});
+    let reading = v!({"en":{"title":"Fixture <one>", "statement":"x < y", "value":"Scope"},
+        "zh":{"title":"测试", "statement":"命题", "value":"意义"}});
+    let row = |kind, state| {
+        v!({"kind":kind, "state":state, "source":source, "reading":reading,
+            "target_digest":"b".repeat(64)})
+    };
+    let mut registry = v!({"schema":"mathesis.paper-targets.v1",
+        "repository":"mathesis-papers/adapter-fixture", "branch":"main",
+        "targets":{"written":row("written-result", "ready"), "question":row("open-question", "preparing")}});
+    save(t.path(), "lean/targets.json", &registry);
+    let materials = site::emit(t.path(), out.path()).unwrap();
+    assert_eq!(materials["formalization_requests"], v!([]));
+    let html = fs::read_to_string(out.path().join(landing)).unwrap();
+    assert!(html.contains("Written result"));
+    assert!(html.contains("Open question in the source"));
+    assert!(html.contains("Fixture &lt;one&gt;"));
+    assert!(html.contains("x &lt; y"));
+    assert!(html.contains("manuscript/a%23b.tex"));
+    assert!(html.contains("target=mathesis-papers%2Fadapter-fixture%2Fwritten"));
+    assert!(html.contains("lean/proofs/written/"));
+    assert!(!html.contains("lean/proofs/question/"));
+    assert!(!html.contains("Verified in Lean"));
+    assert!(!html.contains("Main target"));
+
+    registry["primary"] = v!("written");
+    save(t.path(), "lean/targets.json", &registry);
+    site::emit(t.path(), out.path()).unwrap();
+    let html = fs::read_to_string(out.path().join(landing)).unwrap();
+    assert!(html.contains("Main target"));
+    assert!(
+        html.find("paper-target-written").unwrap() < html.find("paper-target-question").unwrap()
+    );
+    assert_eq!(html.matches("id=\"paper-proof-targets\"").count(), 1);
+    assert!(html.contains("Existing book"));
+
+    registry["targets"]["written"]["source"]["path"] = v!("../source.tex");
+    save(t.path(), "lean/targets.json", &registry);
+    let before = snapshot(out.path());
+    assert!(site::emit(t.path(), out.path()).is_err());
+    assert_eq!(snapshot(out.path()), before);
+
+    fs::remove_file(t.path().join("lean/targets.json")).unwrap();
+    site::emit(t.path(), out.path()).unwrap();
+    assert_eq!(
+        fs::read_to_string(out.path().join(landing)).unwrap(),
+        "<html><main>Existing book</main></html>",
+    );
+}
+
 #[test]
 fn malformed_selected_sites_fail_before_output_changes() {
     let t = fixture();

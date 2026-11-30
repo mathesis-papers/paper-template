@@ -131,6 +131,14 @@ paper-owned change, retaining its generated manifest unchanged. Do not rerun
 with the new exact version, keep old receipts in history, then rerun both checks.
 Template update does not refresh paper data or rewrite books.
 
+The paper owner can install [paper proof support](CONTRIBUTE.md) after selecting
+a paper. Treat `lean/` and the harness-exported workflows as authored
+repository files. Leave them outside the generated inventory and layer sync
+set during fill, refresh, template update and reconciliation. Each target
+binds its own source commit and digest. A new publication version can retain
+earlier source-bound targets and proof evidence without rebinding their source
+or rewriting the original hashes.
+
 On a paper release tag (`<slug>-v<catalog version>` or `v<catalog version>`),
 `layer-mathesis-zenodo.yml` runs the complete check and `./tbook check`, then
 prepares `build/zenodo/metadata.json`, `files.json` and an exact copy of all
@@ -248,7 +256,7 @@ errors, old layer pins or missing executables.
 | `scripts/collection_history.py` | `history` Rust module; `mathesis history --work WORK [--out DIR]` checks/copies immutable version inventories without adding coverage/credit |
 | `scripts/mathesis_requests.py` | `requests` Rust module; `mathesis requests [--mapping FILE]` emits sorted deduplicated canonical issue links, with same-result duplicate proof solicitation refused |
 | `scripts/media_pages.py` | `media` Rust module under `site`; preserve original players, exact source links, language controls, story and download bytes; refuse ambiguous duration/source headings |
-| Four legacy layer migration implementations | `mathesis migrate --version 0.3.0|0.3.1|0.5.0|0.6.0|0.8.0|all`; only versioned external tbook ABI bridges remain in Python |
+| Layer migrations | `mathesis migrate --version VERSION`; the supported versions include `0.8.1` and `all`. Versioned external tbook ABI bridges invoke the Rust command. |
 | Installed update/operator path | `mathesis update-layer [--source SOURCE] [--to REF] [--dry-run]`; delegates ownership/conflict/download decisions to the released `tbook template update --layer mathesis`, then invokes the newly installed native checker. `./tbook template install/update` also runs native migrations through its existing ABI |
 | Zenodo workflow and local payload preparation | `mathesis zenodo --tag TAG --output NEW-DIR`; complete check first, exact frozen upload files and catalog README prefix, original authors/affiliations and existing DOI/concept DOI; no network deposit or secret |
 
