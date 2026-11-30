@@ -24,7 +24,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/PIPELINE.md": {
-      "sha256": "34a50f27cab4a2f8bb8404b06178335ebea952d68d1c49ab371fa336ab57fb58",
+      "sha256": "4f84b93e8f26ce5e43c5c887513bf6e9eb92441d8d011c65ea97ca8d7bedc276",
       "mode": "100644"
     },
     "docs/layer-mathesis/PREPARATION_CHECKLIST.md": {
@@ -92,11 +92,11 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/book.rs": {
-      "sha256": "17d30eefa5557cb932ddc88a626de2e8c5e18e2ea43905807dd42427ea9c45d8",
+      "sha256": "870c0e7d3e3dea4c47d070bf852873f2fdcdfe6b3b276024426227385343715b",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/history.rs": {
-      "sha256": "5b03329dd035d4b8d42aad9679d5e1d01957b953cf52167e59fcd1d18d8bb27f",
+      "sha256": "49aaff5e9d942f063dda56c5187a01648ccc0ccabaa35eed487b7dfc09465325",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/layout.rs": {
@@ -120,7 +120,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/paper.rs": {
-      "sha256": "e0cb0f1972b2c12f1898c98f83b0cb4102e33c66e7883bb2966c5b95a2e51e6a",
+      "sha256": "fa52362dad5bf07a1cdfa8d2d914e599ae4db2cd8fc5aadfcb32a16c77a51dda",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/requests.rs": {
@@ -128,7 +128,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/site.rs": {
-      "sha256": "e27753da67c9f7e57f8963cf317562d2e40454924cf6616fcb6c0355bf9a1d1a",
+      "sha256": "133c4d14fc0367cd668888b8e17e2c19cb0342598349d5b5481137f93b8992b1",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/util.rs": {
@@ -144,7 +144,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/tests/site_media.rs": {
-      "sha256": "d8c833e628d83248364e1c128073f369d9bc0c0b636cfd0659be37e4401c27e8",
+      "sha256": "adaba38ccaeaa291ebd4434525b82589271f1f47e9adcde711ca94423d46b18a",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/tests/support/mod.rs": {
@@ -152,7 +152,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/tests/upstream.rs": {
-      "sha256": "1f24aa6073abde38d06f6c4c88502c173260c5ed57db67fc5832bfd5de7e8d1c",
+      "sha256": "5ddd6db0425605485df24ae58703e62016cb29c7fa63dcf75f75d1f572b8349b",
       "mode": "100644"
     },
     "docs/layer-mathesis/site-hook.json": {

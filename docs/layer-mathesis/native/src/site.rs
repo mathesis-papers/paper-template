@@ -43,11 +43,8 @@ pub fn emit(root: &Path, out: &Path) -> Result<Value> {
         manifest["site"]["repo"] == repo,
         "site repository differs from paper",
     )?;
-    let name = repo
-        .strip_prefix("mathesis-papers/")
-        .filter(|name| matches(r"^[A-Za-z0-9_.-]+$", name) && relative(name))
-        .ok_or_else(|| invalid("invalid Mathesis site repository"))?;
-    let base = format!("https://papers.trureturing.org/{name}/");
+    let base = string(&config["site"]["base_url"])?.to_owned();
+    let routing_repo = history::routing(root, work, &base)?;
     let book = &books[0];
     let mut reading = serde_json::Map::new();
     for edition in array(&book["editions"])? {
@@ -164,7 +161,7 @@ pub fn emit(root: &Path, out: &Path) -> Result<Value> {
             .entry(requests::number(string(&link["url"])?)?)
             .or_insert(link);
     }
-    let materials = value!({"schema":"mathesis.materials.v1","work":work["work"],"version":work["current_version"],"repository_url":format!("https://github.com/{repo}"),"site_url":base,"doi":work["doi"],"reading":reading,"slides":slides.into_values().collect::<Vec<_>>(),"visualizations":viz,"videos":videos,"formalization_requests":links.into_values().collect::<Vec<_>>()});
+    let materials = value!({"schema":"mathesis.materials.v1","work":work["work"],"version":work["current_version"],"repository_url":format!("https://github.com/{routing_repo}"),"site_url":base,"doi":work["doi"],"reading":reading,"slides":slides.into_values().collect::<Vec<_>>(),"visualizations":viz,"videos":videos,"formalization_requests":links.into_values().collect::<Vec<_>>()});
     // Validate all inputs/collisions before changing public output.
     let adapted = media::adapted(out, selected, work)?;
     let history_files = history::files(root, string(&work["work"])?)?;

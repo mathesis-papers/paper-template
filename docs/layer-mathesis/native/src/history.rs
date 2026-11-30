@@ -93,6 +93,18 @@ pub fn repository(root: &Path, work: &Value, repo: &str) -> Result<()> {
     )?;
     Ok(())
 }
+/// Public routing is supplied independently of the tbook registration/source
+/// repository. Both addresses must have the existing publication provenance.
+pub fn routing(root: &Path, work: &Value, base: &str) -> Result<String> {
+    let name = base
+        .strip_prefix("https://papers.trureturing.org/")
+        .and_then(|s| s.strip_suffix('/'))
+        .filter(|s| matches(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$", s) && relative(s))
+        .ok_or_else(|| invalid("invalid Mathesis publication base_url"))?;
+    let repo = format!("mathesis-papers/{name}");
+    repository(root, work, &repo)?;
+    Ok(repo)
+}
 pub fn emit(root: &Path, out: &Path, work: &str) -> Result<Value> {
     let hashes = files(root, work)?;
     // Check every collision before copying any historical file.

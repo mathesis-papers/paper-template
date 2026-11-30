@@ -73,7 +73,117 @@ fn pandoc_path() -> Result<PathBuf> {
     }
     Err(invalid("Pandoc executable not found: install the existing tbook requirements and set PANDOC to pypandoc's executable, or put pandoc on PATH"))
 }
+// tbook's public book grammar lets a top-level Div fence interrupt prose or
+// display math (tools/tbook/mdscan.py: DIV_OPEN_RE / parse_blocks). Pandoc's
+// Markdown reader needs blank separation there. Adapt only that boundary in
+// memory; tbook check remains the authority for grammar and evidence policy.
+fn pandoc_input(text: &str) -> Result<String> {
+    let open = regex::Regex::new(
+        r#"^:{3,}\s*(?:\{(?:[^{}"']|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*\}|[A-Za-z][\w-]*)\s*:*\s*$"#,
+    ).unwrap();
+    let open_like = regex::Regex::new(r"^:{3,}\s*\{").unwrap();
+    let close = regex::Regex::new(r"^:{3,}\s*$").unwrap();
+    let fence = regex::Regex::new(r"^ {0,3}(`{3,}|~{3,})(.*)$").unwrap();
+    let blank = regex::Regex::new(r"\n[ \t\r]*\n").unwrap();
+    let mut output = String::with_capacity(text.len());
+    let mut code: Option<(u8, usize)> = None;
+    let mut literal_end = 0;
+    let mut depth = 0;
+    let mut offset = 0;
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        let body = line.trim_end_matches(['\r', '\n']);
+        if let Some((ch, count)) = code {
+            let tail = body.trim_start_matches(' ');
+            if body.len() - tail.len() <= 3
+                && tail.bytes().take_while(|b| *b == ch).count() >= count
+                && tail.trim_start_matches(ch as char).trim().is_empty()
+            {
+                code = None;
+            }
+            output.push_str(line);
+            offset += line.len();
+            continue;
+        }
+        if offset >= literal_end {
+            if let Some(m) = fence.captures(body) {
+                let run = m.get(1).unwrap().as_str();
+                // Backticks in the info string make this inline code, not a fence.
+                if run.starts_with('~') || !m[2].contains('`') {
+                    code = Some((run.as_bytes()[0], run.len()));
+                    output.push_str(line);
+                    offset += line.len();
+                    continue;
+                }
+            }
+            let opening = open.is_match(body);
+            require(
+                opening || !open_like.is_match(body),
+                format!("line {}: cannot parse fenced div opening", index + 1),
+            )?;
+            if opening || (depth > 0 && close.is_match(body)) {
+                if opening {
+                    depth += 1;
+                } else {
+                    depth -= 1;
+                }
+                output.push('\n');
+                output.push_str(line);
+                if !line.ends_with('\n') {
+                    output.push('\n');
+                }
+                output.push('\n');
+                offset += line.len();
+                continue;
+            }
+        }
+        // Keep comments and code spans opaque, including spans across lines.
+        // A blank line ends an inline-code paragraph. Indented code cannot
+        // contain a top-level Div boundary, and must not open an inline span.
+        if !body.starts_with("    ") && !body.starts_with('\t') {
+            let mut pos = literal_end.saturating_sub(offset).min(line.len());
+            while pos < line.len() {
+                let rest = &line[pos..];
+                if rest.starts_with("<!--") {
+                    literal_end = text[offset + pos + 4..]
+                        .find("-->")
+                        .map_or(text.len(), |n| offset + pos + 4 + n + 3);
+                    pos = (literal_end - offset).min(line.len());
+                } else if rest.starts_with('`') {
+                    let count = rest.bytes().take_while(|b| *b == b'`').count();
+                    let start = offset + pos + count;
+                    let end = blank
+                        .find(&text[start..])
+                        .map_or(text.len(), |m| start + m.start());
+                    let mut seek = start;
+                    while let Some(n) = text[seek..end].find('`') {
+                        let at = seek + n;
+                        let run = text[at..end].bytes().take_while(|b| *b == b'`').count();
+                        seek = at + run;
+                        if run == count {
+                            literal_end = seek;
+                            break;
+                        }
+                    }
+                    pos = literal_end
+                        .saturating_sub(offset)
+                        .max(pos + count)
+                        .min(line.len());
+                } else {
+                    pos += rest.chars().next().unwrap().len_utf8();
+                    if rest.starts_with('\\') && pos < line.len() {
+                        pos += line[pos..].chars().next().unwrap().len_utf8();
+                    }
+                }
+            }
+        }
+        output.push_str(line);
+        offset += line.len();
+    }
+    require(depth == 0, "fenced div is never closed")?;
+    Ok(output)
+}
 pub fn parse_markdown(text: &str) -> Result<Value> {
+    let bytes = pandoc_input(text)?.into_bytes();
     let program = pandoc_path()?;
     let mut child = Command::new(&program)
         .args(["--from=markdown+fenced_divs", "--to=json"])
@@ -86,7 +196,6 @@ pub fn parse_markdown(text: &str) -> Result<Value> {
         .take()
         .ok_or_else(|| invalid("Pandoc stdin unavailable"))?;
     // Write concurrently to avoid a full pipe blocking a large AST read.
-    let bytes = text.as_bytes().to_vec();
     let writer = std::thread::spawn(move || input.write_all(&bytes));
     let out = child.wait_with_output()?;
     writer
