@@ -32,9 +32,16 @@ retained `versions/vN/` file. These are the collection publisher's existing
 snapshots, preserved byte for byte. They may include original PDF and source
 archives; they cannot contain symlinks or unlisted additions. The layer checks
 their inventory separately from the current paper projection and copies them
-unchanged to the same public version URLs. The original root PDF/source links
-and language reading addresses are retained too. Historical files never
-establish current claim coverage, new receipts or leaderboard credit.
+unchanged to the same public version URLs. The original root PDF and language
+reading addresses are retained too. A root source download is copied only when
+the current projection declares an original archive; an extracted `manuscript/`
+without `original_path` does not supply archive bytes. The same-version
+`versions/vN/publication/paper.json`, verified through this inventory and matching
+the current work and version, may supply the renamed repository address for
+`site.toml [site].repo`. The current projection remains unchanged; this alias
+only selects publication routes and the existing exact request registrations.
+Historical files never establish current claim coverage, new receipts or
+leaderboard credit.
 
 The catalog currently hashes its minimal `README.md` too. Preserve those bytes
 as the README prefix, then append the deterministic layer repository guide.

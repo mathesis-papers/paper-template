@@ -1,4 +1,4 @@
-use crate::{history, media, requests, util::*};
+use crate::{history, media, paper, requests, util::*};
 use serde_json::{json as value, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -36,15 +36,18 @@ pub fn emit(root: &Path, out: &Path) -> Result<Value> {
         mapping["work"] == work["work"] && mapping["version"] == work["current_version"],
         "Mathesis mapping and paper identity differ",
     )?;
-    let repo = format!("mathesis-papers/{}", string(&work["repository_name"])?);
+    let config = paper::config(&safe(root, "site.toml")?)?;
+    let repo = string(&config["site"]["repo"])?;
+    history::repository(root, work, repo)?;
     require(
         manifest["site"]["repo"] == repo,
         "site repository differs from paper",
     )?;
-    let base = format!(
-        "https://papers.trureturing.org/{}/",
-        string(&work["repository_name"])?
-    );
+    let name = repo
+        .strip_prefix("mathesis-papers/")
+        .filter(|name| matches(r"^[A-Za-z0-9_.-]+$", name) && relative(name))
+        .ok_or_else(|| invalid("invalid Mathesis site repository"))?;
+    let base = format!("https://papers.trureturing.org/{name}/");
     let book = &books[0];
     let mut reading = serde_json::Map::new();
     for edition in array(&book["editions"])? {
@@ -168,15 +171,28 @@ pub fn emit(root: &Path, out: &Path) -> Result<Value> {
     let mut copies = vec![];
     let mut redirects = vec![];
     if root.join(history::HISTORY).is_file() {
-        let original = paper["files"]["source"]["original_path"]
-            .as_str()
-            .unwrap_or("source.archive");
-        require(
-            ["source.archive", "manuscript/original-source.archive"].contains(&original),
-            "invalid original collected source path",
-        )?;
+        let original = match paper["files"]["source"].get("original_path") {
+            Some(path) => {
+                let path = string(path)?;
+                require(
+                    ["source.archive", "manuscript/original-source.archive"].contains(&path),
+                    "invalid original collected source path",
+                )?;
+                Some(path)
+            }
+            None if paper["files"]["source"]["path"] == "manuscript/" => None,
+            None => {
+                require(
+                    paper["files"]["source"]["path"] == "source.archive",
+                    "invalid original collected source path",
+                )?;
+                Some("source.archive")
+            }
+        };
         let generated = json(&root.join(".mathesis/generated.json"))?;
-        for (name, dest) in [("paper.pdf", "paper.pdf"), (original, "source.archive")] {
+        let downloads = std::iter::once(("paper.pdf", "paper.pdf"))
+            .chain(original.map(|name| (name, "source.archive")));
+        for (name, dest) in downloads {
             let source = safe(root, name)?;
             require(
                 source.is_file() && digest(&source)? == string(&generated["sha256"][name])?,

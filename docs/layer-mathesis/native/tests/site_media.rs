@@ -1,5 +1,5 @@
 mod support;
-use mathesis_layer::{history, media, site, util::*};
+use mathesis_layer::{history, media, paper, site, util::*};
 use serde_json::{json as v, Value};
 use std::{fs, process::Command};
 use support::*;
@@ -194,6 +194,146 @@ fn migrated_collection_keeps_history_downloads_and_reading_addresses() {
     let before = snapshot(out.path());
     assert!(site::emit(t.path(), out.path()).is_err());
     assert_eq!(snapshot(out.path()), before);
+}
+fn publication(root: &std::path::Path, published: &Value) {
+    let record = "versions/v1/publication/paper.json";
+    save(root, record, published);
+    put(
+        root,
+        "versions/v1/publication/source.archive",
+        "frozen archive",
+    );
+    fs::copy(
+        root.join("paper.pdf"),
+        root.join("versions/v1/publication/paper.pdf"),
+    )
+    .unwrap();
+    let hashes: serde_json::Map<String, Value> = [
+        record,
+        "versions/v1/publication/paper.pdf",
+        "versions/v1/publication/source.archive",
+    ]
+    .into_iter()
+    .map(|name| (name.into(), v!(digest(&root.join(name)).unwrap())))
+    .collect();
+    save(
+        root,
+        history::HISTORY,
+        &v!({"schema":"mathesis.collection-history.v1","work":"adapter-fixture","source_commit":"a".repeat(40),"sha256":hashes}),
+    );
+}
+#[test]
+fn extracted_projection_keeps_publication_bytes_separate_and_uses_verified_repo_alias() {
+    let t = fixture();
+    let root = t.path();
+    let (out, mut manifest) = built(root);
+    let mut current = json(&root.join("paper.json")).unwrap();
+    current["files"]["source"]["sha256"] = v!(hash(b"frozen archive"));
+    save(root, "paper.json", &current);
+    let mut generated = json(&root.join(".mathesis/generated.json")).unwrap();
+    generated["sha256"]["paper.json"] = v!(digest(&root.join("paper.json")).unwrap());
+    save(root, ".mathesis/generated.json", &generated);
+    let mut published = current.clone();
+    published["work"]["repository_name"] = v!("10.5281-zenodo.123");
+    published["work"]["doi"] = v!("10.5281/zenodo.124");
+    published["files"]["source"]["path"] = v!("source.archive");
+    publication(root, &published);
+    let site_config = fs::read_to_string(root.join("site.toml"))
+        .unwrap()
+        .replace(
+            "mathesis-papers/adapter-fixture",
+            "mathesis-papers/10.5281-zenodo.123",
+        )
+        .replace(
+            "https://papers.trureturing.org/adapter-fixture/",
+            "https://papers.trureturing.org/10.5281-zenodo.123/",
+        );
+    put(root, "site.toml", site_config);
+    assert_eq!(paper::projection(&layer(), root).unwrap().paper, current);
+    history::repository(root, &current["work"], "mathesis-papers/10.5281-zenodo.123").unwrap();
+    manifest["site"]["repo"] = v!("mathesis-papers/10.5281-zenodo.123");
+    save(out.path(), "manifest.json", &manifest);
+    put(out.path(), "adapter-fixture/en/index.html", "reading");
+    let before = snapshot(root);
+    for _ in 0..2 {
+        let materials = site::emit(root, out.path()).unwrap();
+        assert_eq!(
+            materials["repository_url"],
+            "https://github.com/mathesis-papers/10.5281-zenodo.123"
+        );
+        assert_eq!(
+            materials["reading"]["en"],
+            "https://papers.trureturing.org/10.5281-zenodo.123/adapter-fixture/en/"
+        );
+        assert!(materials["doi"].is_null());
+        assert!(!out.path().join("source.archive").exists());
+        assert_eq!(
+            fs::read(out.path().join("paper.pdf")).unwrap(),
+            before["paper.pdf"]
+        );
+        for name in object(&json(&root.join(history::HISTORY)).unwrap()["sha256"])
+            .unwrap()
+            .keys()
+        {
+            assert_eq!(fs::read(out.path().join(name)).unwrap(), before[name]);
+        }
+        assert_eq!(snapshot(root), before);
+    }
+    // A declared original must still exist and match its frozen hash.
+    current["files"]["source"]["original_path"] = v!("manuscript/original-source.archive");
+    save(root, "paper.json", &current);
+    let before = snapshot(out.path());
+    assert!(site::emit(root, out.path()).is_err());
+    assert_eq!(snapshot(out.path()), before);
+}
+#[test]
+fn publication_alias_requires_exact_work_version_inventory_and_bytes() {
+    for failure in ["absent", "work", "version", "unlisted", "bytes", "repo"] {
+        let t = fixture();
+        let root = t.path();
+        let (out, mut manifest) = built(root);
+        let mut published = json(&root.join("paper.json")).unwrap();
+        published["work"]["repository_name"] = v!("renamed-fixture");
+        if failure == "work" {
+            published["work"]["work"] = v!("other-work");
+        }
+        if failure == "version" {
+            published["work"]["current_version"] = v!(2);
+        }
+        if failure != "absent" {
+            publication(root, &published);
+        }
+        if failure == "bytes" {
+            put(
+                root,
+                "versions/v1/publication/source.archive",
+                "changed archive",
+            );
+        }
+        if failure == "unlisted" {
+            let mut history = json(&root.join(history::HISTORY)).unwrap();
+            history["sha256"]
+                .as_object_mut()
+                .unwrap()
+                .remove("versions/v1/publication/paper.json");
+            save(root, history::HISTORY, &history);
+        }
+        let repo = if failure == "repo" {
+            "unrecorded-repo"
+        } else {
+            "renamed-fixture"
+        };
+        let site_config = fs::read_to_string(root.join("site.toml")).unwrap().replace(
+            "mathesis-papers/adapter-fixture",
+            &format!("mathesis-papers/{repo}"),
+        );
+        put(root, "site.toml", site_config);
+        manifest["site"]["repo"] = v!(format!("mathesis-papers/{repo}"));
+        save(out.path(), "manifest.json", &manifest);
+        let before = snapshot(out.path());
+        assert!(site::emit(root, out.path()).is_err(), "{failure}");
+        assert_eq!(snapshot(out.path()), before, "{failure}");
+    }
 }
 #[cfg(unix)]
 #[test]
