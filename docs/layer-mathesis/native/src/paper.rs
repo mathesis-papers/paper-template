@@ -1,5 +1,5 @@
 use crate::{
-    book,
+    book, history,
     layout::{self, Layer},
     requests,
     util::*,
@@ -476,10 +476,7 @@ pub fn check(layer: &Layer, root: &Path, complete: bool) -> Result<Option<Projec
             && site["site"]["languages"] == value!(["zh", "en"]),
         "site identity/selection differs",
     )?;
-    require(
-        site["site"]["repo"] == format!("mathesis-papers/{}", string(&work["repository_name"])?),
-        "site repository differs",
-    )?;
+    history::repository(root, work, string(&site["site"]["repo"])?)?;
     let ids: BTreeSet<_> = p
         .nodes
         .iter()

@@ -66,6 +66,33 @@ pub fn files(root: &Path, work: &str) -> Result<Value> {
     )?;
     Ok(record["sha256"].clone())
 }
+/// A frozen same-version publication can retain the repository's renamed address.
+/// This is routing provenance only; it never replaces the current paper record.
+pub fn repository(root: &Path, work: &Value, repo: &str) -> Result<()> {
+    let original = format!("mathesis-papers/{}", string(&work["repository_name"])?);
+    if repo == original {
+        return Ok(());
+    }
+    let hashes = files(root, string(&work["work"])?)?;
+    let version = work["current_version"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| invalid("paper has no current version"))?;
+    let name = format!("versions/v{version}/publication/paper.json");
+    require(
+        object(&hashes)?.contains_key(&name),
+        "site repository differs; no frozen same-version publication alias",
+    )?;
+    let publication = json(&safe(root, &name)?)?;
+    let published = &publication["work"];
+    require(
+        published["work"] == work["work"]
+            && published["current_version"] == work["current_version"]
+            && repo == format!("mathesis-papers/{}", string(&published["repository_name"])?),
+        "site repository differs from the same-version publication",
+    )?;
+    Ok(())
+}
 pub fn emit(root: &Path, out: &Path, work: &str) -> Result<Value> {
     let hashes = files(root, work)?;
     // Check every collision before copying any historical file.
