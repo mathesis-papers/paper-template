@@ -477,6 +477,7 @@ pub fn check(layer: &Layer, root: &Path, complete: bool) -> Result<Option<Projec
         "site identity/selection differs",
     )?;
     history::repository(root, work, string(&site["site"]["repo"])?)?;
+    history::routing(root, work, string(&site["site"]["base_url"])?)?;
     let ids: BTreeSet<_> = p
         .nodes
         .iter()

@@ -309,3 +309,20 @@ real-projection replay pass. This layer source was compared with production
 pins `11468fdb` (before history/request/media additions), `88758` (same runtime
 interfaces as the current base) and current main base `7aef55e8`; the independent
 unmerged layout checkout was not used or changed.
+
+## Registration and publication addresses
+
+`site.repo` is the existing tbook source/registration identity. A repository
+rename does not migrate the exact markers in canonical request issues and
+comments. The catalog keeps a complete registered identity, resolved from those
+existing marker/source pairs; missing or conflicting evidence requires an owner
+repair rather than a synthetic marker. Do not override `TBOOK_REPO` with a public
+route to bypass that distinction.
+
+`site.base_url` supplies the public Mathesis route. The native paper check and
+materials emitter validate its repository separately through the existing root
+paper or hash-owned publication snapshot for the same work and version. Thus a
+historical registration can coexist with canonical repository, reading, media
+and download addresses. The built manifest's `site.repo` still has to match the
+configured registration/source identity. Source bytes, DOI, attribution and
+extracted-manuscript/archive requirements retain their existing checks.

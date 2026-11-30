@@ -287,6 +287,76 @@ fn extracted_projection_keeps_publication_bytes_separate_and_uses_verified_repo_
     assert_eq!(snapshot(out.path()), before);
 }
 #[test]
+fn historical_registration_emits_independent_canonical_materials_and_refuses_unproven_routes() {
+    let t = fixture();
+    let root = t.path();
+    let (out, manifest) = built(root);
+    let current = json(&root.join("paper.json")).unwrap();
+    let mut published = current.clone();
+    published["work"]["repository_name"] = v!("10.5281-zenodo.123");
+    publication(root, &published);
+    let original_config = fs::read_to_string(root.join("site.toml")).unwrap();
+    put(
+        root,
+        "site.toml",
+        original_config.replace(
+            "https://papers.trureturing.org/adapter-fixture/",
+            "https://papers.trureturing.org/10.5281-zenodo.123/",
+        ),
+    );
+    put(
+        out.path(),
+        "adapter-fixture/en/index.html",
+        "English reading",
+    );
+    let before = snapshot(root);
+    for _ in 0..2 {
+        let materials = site::emit(root, out.path()).unwrap();
+        assert_eq!(
+            materials["repository_url"],
+            "https://github.com/mathesis-papers/10.5281-zenodo.123"
+        );
+        assert_eq!(
+            materials["site_url"],
+            "https://papers.trureturing.org/10.5281-zenodo.123/"
+        );
+        assert_eq!(
+            materials["reading"]["en"],
+            "https://papers.trureturing.org/10.5281-zenodo.123/adapter-fixture/en/"
+        );
+        assert_eq!(json(&out.path().join("manifest.json")).unwrap(), manifest);
+        assert_eq!(snapshot(root), before);
+    }
+    for base in [
+        "https://foreign.example/10.5281-zenodo.123/",
+        "https://papers.trureturing.org/foreign/",
+        "https://papers.trureturing.org/10.5281-zenodo.123/?q=1",
+        "https://papers.trureturing.org/../",
+    ] {
+        put(
+            root,
+            "site.toml",
+            original_config.replace("https://papers.trureturing.org/adapter-fixture/", base),
+        );
+        let before = snapshot(out.path());
+        assert!(site::emit(root, out.path()).is_err(), "{base}");
+        assert_eq!(snapshot(out.path()), before);
+    }
+    put(root, "site.toml", before["site.toml"].clone());
+    for field in ["work", "current_version"] {
+        let mut foreign = published.clone();
+        foreign["work"][field] = if field == "work" {
+            v!("foreign")
+        } else {
+            v!(2)
+        };
+        publication(root, &foreign);
+        let before = snapshot(out.path());
+        assert!(site::emit(root, out.path()).is_err());
+        assert_eq!(snapshot(out.path()), before);
+    }
+}
+#[test]
 fn publication_alias_requires_exact_work_version_inventory_and_bytes() {
     for failure in ["absent", "work", "version", "unlisted", "bytes", "repo"] {
         let t = fixture();
