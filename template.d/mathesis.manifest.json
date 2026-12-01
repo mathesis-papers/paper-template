@@ -16,7 +16,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/CHANGELOG.md": {
-      "sha256": "518f3b78790b6e14480d51dd0f11544ddeca126ad65faa0eb7f57d4e24464c63",
+      "sha256": "97ad7b4f3a033267de2f91591977ad0941e5949224cc1cb313a50f82729c6985",
       "mode": "100644"
     },
     "docs/layer-mathesis/CONTRIBUTE.md": {
@@ -64,7 +64,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/UPSTREAM-PINS.md": {
-      "sha256": "2ccf83c093b79c30f16376e18a8516189bc88d6d361b45da85d4cc1cf0c1d7cf",
+      "sha256": "1e27b2a3d9ce9884075a73a40c713f49460b236e3756c49378fafc2a430202b7",
       "mode": "100644"
     },
     "docs/layer-mathesis/harness/demo/.gitignore": {

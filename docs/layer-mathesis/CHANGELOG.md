@@ -2,6 +2,8 @@
 
 ## [0.8.6] - 2026-12-02
 
+- Adopt books v1.31.0. The template hides its reference books, so downstream proof-only changes with no book consumers schedule zero books unit tests and browser shards.
+
 - Run pinned-core export fixtures, native regression tests and release inventory verification in the Mathesis source repository. Installed hosts build the native layout checker and check the whole tree, including additions and moves. A selected paper also runs its record, bilingual mapping and books checks. The installed proof workflow continues to own proof PR verification.
 - Keep the repository owner's README when installing or updating the layer without a selected catalog paper. The combined template ships its guide with the LaTeX note and Lean demo. Selected papers still generate their guide from the verified catalog prefix.
 
