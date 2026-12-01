@@ -1,5 +1,6 @@
 //! Mathesis-owned adaptation. The installed tbook remains the book engine.
 pub mod book;
+pub mod harness;
 pub mod history;
 pub mod layout;
 pub mod media;

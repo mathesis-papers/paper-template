@@ -1,0 +1,15 @@
+_commit: v0.1.59
+_src_path: gh:chrono-harness/chrono-harness-copier
+repository: __PAPER_REPOSITORY__
+dev_branch: main
+features: [harness]
+generate_check: false
+github_templates: false
+manage_roadmap: false
+dependabot_updates: []
+local_check_retention: false
+native_check_keep_seconds: 0
+release_plan: {}
+strict_host_adapters: {}
+tool_install_channels: pinned
+tool_versions: {}

@@ -1,5 +1,9 @@
 # Contribute a Lean proof · 提交 Lean 证明
 
+Paper owners can install the [executable Lean workspace and fixed CI](HARNESS.md)
+with `bash docs/layer-mathesis/mathesis harness-setup --repository OWNER/PAPER`.
+论文维护者可用同一命令安装真实 Lean 工程与固定 CI；研究命题须先完成原文审查与准入。
+
 Use your editor, your own AI, or both. The paper repository contains the exact
 target and runs the trusted proof check. Mathesis brings paper targets and
 existing request-backed tasks together in one
@@ -79,16 +83,18 @@ optional `primary` theorem and any number of other named targets.
 <details>
 <summary>Enable or refresh the existing harness · 启用或更新现有工具</summary>
 
-Use the admitted pinned Rust CLI and
+Use the layer's native setup and
 [native protocol](https://github.com/the-omega-institute/mathesis/blob/develop/docs/contract/36-paper-target-contributions.md).
-From the paper root, substitute its real repository, protected branch and full
-harness commit; in this book template, select the paper first:
+From the paper root, substitute its real repository and protected branch:
 
 ```sh
-mathesis-proof-harness paper-init . OWNER/REPOSITORY PROTECTED_BRANCH HARNESS_SHA mathlib
+bash docs/layer-mathesis/mathesis harness-setup --repository OWNER/REPOSITORY --branch PROTECTED_BRANCH
 ```
 
-This installs an empty registry, pinned Lean/Mathlib environment and the
+The [runnable setup guide](HARNESS.md) documents the fixed core archive/build,
+Chrono tool selection, optional Trureturing profile and exact acceptance tests.
+The setup calls the existing Rust `paper-init` authority. It installs an empty
+registry, pinned Lean/Mathlib environment and the
 `paper-proof.yml` / `paper-publish.yml` workflows. Configure the existing protected
 branch gates for **Mathesis paper proof**. If your admitted harness also installed
 the standards in `lean/`, use those copies with this layer guide; inspect the
@@ -98,8 +104,8 @@ proofs/helpers; target statements
 keep the fixed Mathlib proposition language. Shared-request registration and
 upstream library export are optional for independent paper targets.
 
-使用已审定固定版本的 Rust CLI，将命令中的仓库、受保护分支及完整工具提交换成真实值；
-本书模板须先选定论文。命令安装空清单、固定 Lean/Mathlib 环境和两项工作流。
+使用原生安装命令，将仓库与受保护分支换成真实值；工具版本和原件摘要由本层锁文件固定。
+命令调用已有 Rust `paper-init`，安装空清单、固定 Lean/Mathlib 环境和两项工作流。
 为 **Mathesis paper proof** 配置现有分支门禁。若已审定的工具也在 `lean/` 安装了标准，
 可配合本层指南使用，以所钉版本实际文件为准；已有文件有差异时走维护者更新流程。
 可选 `trureturing` 配置为证明和辅助文件提供固定库导入，目标仍使用固定 Mathlib 命题语言。

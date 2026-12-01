@@ -1,0 +1,411 @@
+//! These fixtures never call publication or award credit. The caller supplies
+//! the exact core binary; kernel tests additionally need a prepared Linux slot.
+use mathesis_layer::{harness, layout::Layer, util::*};
+use serde_json::{json as v, Value};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+const ID: &str = "binomial-smoke";
+const REPO: &str = "fixture/mathesis-paper-harness";
+
+fn layer() -> Layer {
+    Layer::new(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .to_owned(),
+    )
+    .unwrap()
+}
+fn demo(name: &str) -> String {
+    fs::read_to_string(harness::assets(&layer()).join("demo").join(name)).unwrap()
+}
+fn checker() -> Option<PathBuf> {
+    let path = std::env::var_os("MATHESIS_TEST_PAPER_HARNESS").map(PathBuf::from);
+    if path.is_none() {
+        eprintln!("SKIPPED live core replay: supply MATHESIS_TEST_PAPER_HARNESS at harness.lock.json's exact revision");
+    }
+    path.map(|p| p.canonicalize().unwrap())
+}
+fn ok(output: Output) -> String {
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+fn git(root: &Path, args: &[&str]) -> String {
+    ok(Command::new("git")
+        .current_dir(root)
+        .args([
+            "-c",
+            "user.name=Non-credit harness fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .output()
+        .unwrap())
+    .trim()
+    .to_owned()
+}
+fn commit(root: &Path) -> String {
+    git(root, &["add", "."]);
+    git(
+        root,
+        &["commit", "-qm", "non-credit isolated harness fixture"],
+    );
+    git(root, &["rev-parse", "HEAD"])
+}
+fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    entries(root)
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.is_file())
+        .map(|p| {
+            (
+                p.strip_prefix(root).unwrap().to_owned(),
+                fs::read(p).unwrap(),
+            )
+        })
+        .collect()
+}
+#[test]
+fn asset_lock_is_complete_and_stages_have_one_existing_authority() {
+    let layer = layer();
+    let lock = harness::lock(&layer).unwrap();
+    assert!(lock["files"].as_object().unwrap().len() >= 17);
+    for path in entries(&harness::assets(&layer)).unwrap() {
+        if path.is_file() && path.file_name().unwrap() != "harness.lock.json" {
+            let name = path
+                .strip_prefix(harness::assets(&layer))
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned();
+            assert!(lock["files"].get(&name).is_some(), "unlocked {name}");
+        }
+    }
+    let stages = json(&harness::assets(&layer).join("stages.json")).unwrap();
+    assert_eq!(stages["registry"], "lean/targets.json");
+    assert_eq!(stages["demo"]["credit"], false);
+    assert_eq!(stages["demo"]["published_target"], false);
+    assert!(demo("lakefile.toml").starts_with(
+        &fs::read_to_string(harness::assets(&layer).join("profiles/mathlib/lakefile.toml"))
+            .unwrap()
+    ));
+    assert_eq!(
+        demo("lean-toolchain"),
+        fs::read_to_string(harness::assets(&layer).join("profiles/mathlib/lean-toolchain"))
+            .unwrap()
+    );
+}
+#[test]
+fn real_core_setup_exports_both_profiles_preserves_authored_work_and_refuses_conflicts() {
+    let Some(checker) = checker() else {
+        return;
+    };
+    for profile in ["mathlib", "trureturing"] {
+        let root = tempfile::tempdir().unwrap();
+        write(
+            &root.path().join("paper.json"),
+            "untouched publisher source",
+        )
+        .unwrap();
+        let result =
+            harness::install_with(&layer(), root.path(), &checker, REPO, "main", profile, true)
+                .unwrap();
+        assert_eq!(result["research_ready"], false);
+        let registry = json(&root.path().join("lean/targets.json")).unwrap();
+        assert_eq!(registry["auto_merge"], true);
+        assert_eq!(registry["targets"], v!({}));
+        assert!(registry["primary"].is_null());
+        assert_eq!(
+            fs::read_to_string(root.path().join("lean/demo/Target.lean")).unwrap(),
+            demo("Target.lean")
+        );
+        write(
+            &root.path().join("lean/proofs/authored/Solution.lean"),
+            "preserve local work",
+        )
+        .unwrap();
+        let before = snapshot(root.path());
+        harness::install_with(&layer(), root.path(), &checker, REPO, "main", profile, true)
+            .unwrap();
+        assert_eq!(snapshot(root.path()), before);
+        assert!(harness::install_with(
+            &layer(),
+            root.path(),
+            &checker,
+            REPO,
+            "main",
+            profile,
+            false
+        )
+        .is_err());
+        assert_eq!(snapshot(root.path()), before);
+    }
+    let root = tempfile::tempdir().unwrap();
+    write(
+        &root.path().join(".github/workflows/paper-proof.yml"),
+        "owner customization",
+    )
+    .unwrap();
+    let before = snapshot(root.path());
+    assert!(harness::install_with(
+        &layer(),
+        root.path(),
+        &checker,
+        REPO,
+        "main",
+        "mathlib",
+        false
+    )
+    .is_err());
+    assert_eq!(
+        snapshot(root.path()),
+        before,
+        "conflict must not leave a partial overlay"
+    );
+}
+
+/// Strict native proposal/audit wire data for this synthetic identity. These
+/// annotations are test input; the layer implements no competing validator.
+fn fixture(checker: &Path) -> (tempfile::TempDir, String) {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path();
+    git(repo, &["init", "-q", "--initial-branch=main"]);
+    let source = demo("Source.md");
+    write(&repo.join("source.md"), &source).unwrap();
+    let source_revision = commit(repo);
+    harness::install_with(&layer(), repo, checker, REPO, "main", "mathlib", false).unwrap();
+    let lean = demo("Target.lean");
+    let source_binding = v!({"revision":source_revision,"path":"source.md","sha256":hash(source.as_bytes()),"locator":"Complete non-credit binomial smoke statement","authors":["Synthetic engineering fixture"],"prior_credit":"Classical binomial identity; synthetic protocol example, no research or contribution credit"});
+    let scope = v!({"source_sha256":hash(source.as_bytes()),"target_digest":hash(lean.as_bytes()),"preparer":"synthetic-fixture-author","reviewer":"synthetic-fixture-audit",
+        "domains":"Both universally quantified variables range over the integers, with ordinary ring operations.",
+        "boundary_cases":"Zero, negative integers and the cancelling case a = -b are included without restrictions.",
+        "nonvacuity":"There are no premises; a = b = 1 gives 4 = 4 and zero values give the stated identity.",
+        "dependencies":"Only the pinned independent Mathlib ring operations and ring normalization tactic are used.",
+        "correspondence":{"reviewer":"synthetic-fixture-audit","source_statement":"For all integers a and b, (a+b)^2 = a^2 + 2ab + b^2.","definitions":"Integer addition, multiplication and natural square powers have their ordinary meanings.","hypotheses":"The variables range over all integers; no further premise is introduced.","conclusion":"The square of the sum equals the two squares and twice the product.","correspondence":"The exact closed Lean proposition includes both quantifiers and every term and coefficient of the source identity.","scope":"Synthetic engineering test of a classical identity, with no mathematical novelty or credit."}});
+    let mut registry = json(&repo.join("lean/targets.json")).unwrap();
+    let reading = v!({"en":{"title":"Non-credit binomial smoke","statement":"For all integers a and b, (a+b)^2 = a^2 + 2ab + b^2.","value":"Tests exact proposition, source binding and kernel checks; no research contribution."},"zh":{"title":"无贡献积分的二项式冒烟样例","statement":"对所有整数 a、b，(a+b)^2 = a^2 + 2ab + b^2。","value":"验证精确命题、原文绑定与内核检查的接口，不构成研究贡献。"}});
+    let mut proposal = v!({"schema":"mathesis.paper-target-proposal.v1","repository":REPO,"target_id":ID,"source_digest":source_binding["sha256"],"source":source_binding,"kind":"written-result","producer_operation":"synthetic-fixture-author","target":{"state":"preparing","lean":lean,"target_digest":hash(lean.as_bytes())},"environment":registry["environment"],"sources":{"source.md":{"sha256":hash(source.as_bytes())}},"clauses":[{"id":"whole","source":"source.md","excerpt":source,"lean_fragment":"∀ a b : ℤ, (a + b) ^ 2 = a ^ 2 + 2 * a * b + b ^ 2"}],"review_scope":scope});
+    for locale in ["en", "zh"] {
+        for field in ["statement", "motivation", "credit", "contribution"] {
+            proposal["reading"][locale][field] = v!(source);
+        }
+    }
+    // Core preparation::packed preserves the Value map order and one newline.
+    let packed = |v: &Value| format!("{}\n", serde_json::to_string_pretty(v).unwrap());
+    let proposal_bytes = packed(&sorted(&proposal));
+    let mut audit = v!({"schema":"mathesis.paper-target-audit.v1","repository":REPO,"target_id":ID,"source_digest":hash(source.as_bytes()),"proposal_digest":hash(proposal_bytes.as_bytes()),"reviewer_operation":"synthetic-fixture-audit","disposition":"supported","omitted_source_clauses":[],"source_completeness_argument":source.repeat(2),"clauses":[{"clause":"whole","verdict":"matches"}]});
+    for field in [
+        "quantifiers",
+        "definitions",
+        "hypotheses",
+        "conclusion",
+        "boundary_cases",
+        "nonvacuity",
+        "dependencies",
+        "scope_and_credit",
+    ] {
+        audit["clauses"][0][field] = v!(source);
+    }
+    let audit_bytes = packed(&sorted(&audit));
+    let mut review = scope;
+    review["evidence"] = v!({"proposal_sha256":hash(proposal_bytes.as_bytes()),"audit_sha256":hash(audit_bytes.as_bytes()),"owner_pull_request":3});
+    registry["primary"] = v!(ID);
+    registry["targets"][ID] = v!({"kind":"written-result","state":"ready","source":source_binding,"target_digest":hash(lean.as_bytes()),"reading":reading,"review":review});
+    write_json(&repo.join("lean/targets.json"), &registry).unwrap();
+    write(
+        &repo.join(format!("lean/preparation/{ID}/proposal.json")),
+        proposal_bytes,
+    )
+    .unwrap();
+    write(
+        &repo.join(format!("lean/preparation/{ID}/audit.json")),
+        audit_bytes,
+    )
+    .unwrap();
+    write(&repo.join(format!("lean/targets/{ID}/Target.lean")), lean).unwrap();
+    let base = commit(repo);
+    (root, base)
+}
+fn plan(checker: &Path, repo: &Path, base: &str, output: &Path) -> Output {
+    let head = git(repo, &["rev-parse", "HEAD"]);
+    let event = v!({"number":7,"repository":{"full_name":REPO,"default_branch":"main"},"pull_request":{"number":7,"base":{"ref":"main","sha":base,"repo":{"full_name":REPO}},"head":{"sha":head},"user":{"login":"fixture-contributor","id":42}}});
+    let event_path = output.with_extension("event.json");
+    write_json(&event_path, &event).unwrap();
+    let lock = harness::lock(&layer()).unwrap();
+    Command::new(checker)
+        .arg("paper-plan")
+        .arg(repo)
+        .arg(event_path)
+        .arg(string(&lock["core"]["revision"]).unwrap())
+        .arg(output)
+        .output()
+        .unwrap()
+}
+#[test]
+fn real_core_plans_exact_demo_and_rejects_proof_with_target_tampering() {
+    let Some(checker) = checker() else {
+        return;
+    };
+    let (root, base) = fixture(&checker);
+    let registry_bytes = fs::read(root.path().join("lean/targets.json")).unwrap();
+    harness::install_with(
+        &layer(),
+        root.path(),
+        &checker,
+        REPO,
+        "main",
+        "mathlib",
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(root.path().join("lean/targets.json")).unwrap(),
+        registry_bytes
+    );
+    let scratch = tempfile::tempdir().unwrap();
+    write(
+        &root.path().join(format!("lean/proofs/{ID}/Solution.lean")),
+        demo("Solution.lean"),
+    )
+    .unwrap();
+    commit(root.path());
+    let output = scratch.path().join("plan.json");
+    ok(plan(&checker, root.path(), &base, &output));
+    let exact = json(&output).unwrap();
+    assert_eq!(exact["maintenance"], false);
+    assert_eq!(
+        exact["shards"][0]["verification"]["target"],
+        demo("Target.lean")
+    );
+    assert_eq!(
+        exact["shards"][0]["verification"]["solution"],
+        demo("Solution.lean")
+    );
+    write(
+        &root.path().join(format!("lean/targets/{ID}/Target.lean")),
+        demo("TamperedTarget.lean"),
+    )
+    .unwrap();
+    commit(root.path());
+    let rejected = plan(
+        &checker,
+        root.path(),
+        &base,
+        &scratch.path().join("tampered.json"),
+    );
+    assert!(
+        !rejected.status.success(),
+        "target + proof edit must not receive a proof plan"
+    );
+    assert!(!scratch.path().join("tampered.json").exists());
+}
+
+#[test]
+fn real_core_target_maintenance_is_not_a_proof_and_stale_digest_cannot_elaborate() {
+    let Some(checker) = checker() else {
+        return;
+    };
+    let (root, base) = fixture(&checker);
+    write(
+        &root.path().join(format!("lean/targets/{ID}/Target.lean")),
+        demo("TamperedTarget.lean"),
+    )
+    .unwrap();
+    let head = commit(root.path());
+    let scratch = tempfile::tempdir().unwrap();
+    let output = scratch.path().join("maintenance.json");
+    ok(plan(&checker, root.path(), &base, &output));
+    let maintenance = json(&output).unwrap();
+    assert_eq!(maintenance["maintenance"], true);
+    assert_eq!(maintenance["shards"], v!([]));
+    let extraction = Command::new(&checker)
+        .arg("paper-targets")
+        .arg(root.path())
+        .arg(head)
+        .arg(scratch.path().join("targets"))
+        .output()
+        .unwrap();
+    assert!(
+        !extraction.status.success(),
+        "maintenance still must bind its exact recorded proposition"
+    );
+}
+
+#[test]
+#[ignore = "requires caller-owned prepared Linux Lean/Comparator/NanoDa slot; no downloads or unsandboxed fallback"]
+fn demo_kernel_accepts_exact_proof_and_rejects_wrong_statement() {
+    let checker = checker().expect("MATHESIS_TEST_PAPER_HARNESS is required");
+    let workspace = PathBuf::from(
+        std::env::var_os("MATHESIS_TEST_LEAN_WORKSPACE").expect("prepared core workspace required"),
+    );
+    for (name, accepted) in [("Solution.lean", true), ("WrongSolution.lean", false)] {
+        let (root, base) = fixture(&checker);
+        write(
+            &root.path().join(format!("lean/proofs/{ID}/Solution.lean")),
+            demo(name),
+        )
+        .unwrap();
+        commit(root.path());
+        let output = tempfile::tempdir().unwrap();
+        let plan_path = output.path().join("plan.json");
+        ok(plan(&checker, root.path(), &base, &plan_path));
+        let receipt_path = output.path().join("receipt.json");
+        let verification = Command::new(&checker)
+            .arg("paper-verify")
+            .arg(&plan_path)
+            .arg(&workspace)
+            .arg(&receipt_path)
+            .output()
+            .unwrap();
+        let receipt = json(&receipt_path).unwrap();
+        assert_eq!(
+            verification.status.success(),
+            accepted,
+            "{}{}",
+            String::from_utf8_lossy(&verification.stdout),
+            String::from_utf8_lossy(&verification.stderr)
+        );
+        assert_eq!(
+            receipt["receipt"]["verdict"],
+            if accepted { "proved" } else { "rejected" }
+        );
+        if accepted {
+            assert!(
+                receipt["comparison"].is_object(),
+                "real kernel evidence required"
+            );
+            assert!(output.path().join("kernel.log").is_file());
+            let aggregate = Command::new(&checker)
+                .arg("paper-aggregate")
+                .arg(&plan_path)
+                .arg(&receipt_path)
+                .output()
+                .unwrap();
+            assert_eq!(ok(aggregate).trim(), "proved");
+        }
+        if let Some(evidence) = std::env::var_os("MATHESIS_TEST_HARNESS_EVIDENCE") {
+            let dir =
+                PathBuf::from(evidence).join(if accepted { "exact" } else { "wrong-statement" });
+            fs::create_dir_all(&dir).unwrap();
+            for path in entries(output.path()).unwrap() {
+                if path.is_file() {
+                    fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
+                }
+            }
+        }
+    }
+}

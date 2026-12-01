@@ -1,0 +1,50 @@
+{
+  "schema": "mathesis.paper-harness-assets.v1",
+  "core": {
+    "repository": "the-omega-institute/mathesis",
+    "revision": "3e1873a56bcf5ea65c00bf4c2605dd96930fc70a",
+    "source_archive": "https://codeload.github.com/the-omega-institute/mathesis/tar.gz/3e1873a56bcf5ea65c00bf4c2605dd96930fc70a",
+    "source_archive_sha256": "ac071a2a095d52b402fac3845f2251d331787365135293ad7b02e69a779ae011",
+    "rust_toolchain": "1.95.0"
+  },
+  "engineering_reference": {
+    "repository": "chrono-harness/chrono-harness-template",
+    "version": "v0.1.9",
+    "revision": "7c8b0875776262b7004401285bac738c83e284df"
+  },
+  "adapter": {
+    "repository": "chrono-harness/chrono-harness-copier",
+    "version": "v0.1.59",
+    "revision": "707bdb974fb34b35e4e0c8ff571d10dec0f72d41"
+  },
+  "files": {
+    "demo/.gitignore": "f3227b2b740a2dcb3f41e9c5995aa85fef0ddc3b31252ea1ee82c17d4d6c455c",
+    "demo/Solution.lean": "95bf57e390d66d7bb6d882f5df7a7c48ba3aa19d7a4f83ccc5d2b98b3485fed6",
+    "demo/Solution.lean.in": "fb1e9418c4734c06012090760d911a017efe28970a753f7609b2ecad38fabd3a",
+    "demo/Source.md": "125c0b2d326f410f28c8c60c0d0277a62da7cc4eec4342aa3b903ab71ef130d4",
+    "demo/TamperedTarget.lean": "cc0d882abf3d5642a4c7d4e2baa48be35a0fc1d133b49d1747e3d01c9265498e",
+    "demo/Target.lean": "970d07308bcf650ed78dd8d81d80f4fd98ccd7101fcfb7217378c2a0c398aadd",
+    "demo/WrongSolution.lean": "4673f37059edd778f2d6ac7a93288cf20b4c333af74bccde551914f7f1a3a676",
+    "demo/lake-manifest.json": "1bb9bfa56d042f2064d7a53a80f643e9cb1c9104bc1447a26153c267179922ed",
+    "demo/lakefile.toml": "8a38a2b7a0e47c7770b014ef92fac9f1e85794c4d3ab7bdf47d64d757bfdf53c",
+    "demo/lean-toolchain": "ca5f1f601d34c49079e38d7e7041eb0f2a9c227fbc1df0f404820069a052330c",
+    "engineering/.chrono-harness/install-tools.sh": "5834d134d3c807ddc1be3a3b398e24be405595bfa9c11d372c6195f5d0bdf7bd",
+    "engineering/.chrono-harness/template-answers.yml": "8d4bfc9fe76261a7fef66373f739575b3128b50dd8255404f301b66790c917c0",
+    "engineering/.config/mise/conf.d/.gitignore": "9fe8240316c14929a10375b0cea122ac59954786819ef27dc3ebb98e5c6f979b",
+    "engineering/.config/mise/conf.d/chrono-harness.toml": "9ee41aaa4a8aa299ca8ab4c4a3af5fc94b9a701311b388a6ccefec4a5d780acc",
+    "engineering/.config/mise/conf.d/selected-chrono-harness.toml": "6e95dd135c898527448fba27bee09ae18b2766be09facacedaa3af78039c4d57",
+    "engineering/.gitignore": "20c491d28562b599f390d9c38c7ed0764e80609ef391e3b4e1cd5c6006a369c3",
+    "engineering/paper-layout.json": "4f90784cdca03574d3725d3f063ba2a91171c797f032125d921d0dd9fac8dd4c",
+    "profiles/mathlib/lake-manifest.json": "1bb9bfa56d042f2064d7a53a80f643e9cb1c9104bc1447a26153c267179922ed",
+    "profiles/mathlib/lakefile.toml": "955328a13ab3502ad02eae34a5944807286d2cf003a6ae4b4930823759a7f39b",
+    "profiles/mathlib/lean-toolchain": "ca5f1f601d34c49079e38d7e7041eb0f2a9c227fbc1df0f404820069a052330c",
+    "profiles/trureturing/lake-manifest.json": "31d9fe1308b6e99c7308078206dd497edc0cfa29f34bc504e13d0c973f24099e",
+    "profiles/trureturing/lakefile.toml": "dd119185c57ba8f2725a22fc24881014327d24730dc5e3c53530730eba353757",
+    "profiles/trureturing/lean-toolchain": "ca5f1f601d34c49079e38d7e7041eb0f2a9c227fbc1df0f404820069a052330c",
+    "profiles/trureturing/library-module.txt": "01b02309168af94a0ccfa2bea29063b6329d7b1dacdd569c1b008d3695e0857a",
+    "profiles/trureturing/mathesis-libraries.json": "2e548199f33747004a68343b460c9addba8db6cbdb6fff9ca8def09ef9032302",
+    "stages.json": "073f5cc9c0cde797595eb7ed5358bbda8090188dd5bde06647d3026312c7c885",
+    "workflows/paper-proof.yml": "35e9765ae271d505c5d466afa0d69a52420ae70d3245cdb47821c963682d3a78",
+    "workflows/paper-publish.yml": "c801bcef92e1cafa53798ce626ddb8a66734874585c7a3330327015a8eaab1fc"
+  }
+}

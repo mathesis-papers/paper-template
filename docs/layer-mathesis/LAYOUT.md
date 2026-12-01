@@ -11,10 +11,13 @@ layer consistency workflow. A selected paper has exactly four zones:
 | 4 · Repository front | `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSE`, `PROJECT.md`, `site.toml`, `trureturing.lock.json`, `template.d/` | Publisher generates the README; maintainers configure the remaining front through the existing publisher/template interfaces. `template.d/` contains only installed layer configurations and manifests. |
 
 The selected paper's content zone also supports an optional author-owned
-`lean/` directory. Install it with the native proof harness. Its two exported
+`lean/` directory. Install it with the [native setup](HARNESS.md), which calls
+the existing core proof harness. Its two exported
 workflows, `paper-proof.yml` and `paper-publish.yml` under `.github/workflows/`,
 belong to that paper. The proof area and these workflow files stay outside the
-template and frozen publisher manifests. See [the contribution guide](CONTRIBUTE.md).
+template and frozen publisher manifests. The namespaced `lean/engineering/`
+tool selection is also paper-owned; it does not replace upstream book machinery.
+See [the contribution guide](CONTRIBUTE.md).
 
 No other root entry is allowed. Git administrative data and ignored local
 build/dependency directories are working files, not a fifth committed zone.

@@ -1,0 +1,20 @@
+{
+  "schema": "mathesis.paper-harness-stages.v1",
+  "registry": "lean/targets.json",
+  "stages": [
+    {"id":"workspace-installed","authority":"mathesis-layer","command":["bash","docs/layer-mathesis/mathesis","harness-setup","--repository","OWNER/REPO"],"outputs":["lean/environment/",".github/workflows/paper-proof.yml",".github/workflows/paper-publish.yml"],"grants_credit":false},
+    {"id":"source-proposed","authority":"paper-owner/core-source-preparation","schema":"mathesis.paper-target-proposal.v1","outputs":["lean/preparation/ID/proposal.json","lean/targets/ID/Target.lean"],"grants_credit":false},
+    {"id":"independently-audited","authority":"separate-source-review-operation","schema":"mathesis.paper-target-audit.v1","outputs":["lean/preparation/ID/audit.json"],"grants_credit":false},
+    {"id":"source-audit-checked","authority":"mathesis-proof-harness","command":["paper-source-review","REPO","REVISION","ID"],"grants_credit":false},
+    {"id":"target-extracted","authority":"mathesis-proof-harness","command":["paper-targets","REPO","REVISION","ABSENT_OUTPUT"],"grants_credit":false},
+    {"id":"pinned-elaborated","authority":"mathesis-proof-harness","command":["paper-elaborate","TARGET_OUTPUT","PINNED_WORKSPACE","OUTPUT/elaboration.json"],"schema":"mathesis.target-elaboration.v1","grants_credit":false},
+    {"id":"owner-admitted","authority":"protected-paper-owner-maintenance-merge","inputs":["review.evidence.owner_pull_request","exact proposal/audit digests","actual pinned elaboration"],"grants_credit":false},
+    {"id":"publicly-discovered","authority":"existing-mathesis-catalog-paper_targets","inputs":["protected registry","original elaboration release","published exact manuscript identity"],"grants_credit":false},
+    {"id":"proof-workspace","authority":"mathesis-proof-harness","command":["paper-prepare","REPO","ID"],"outputs":["lean/proofs/ID/Solution.lean","lean/.proof-work/ID/"],"grants_credit":false},
+    {"id":"proof-planned","authority":"immutable-base-mathesis-proof-harness","command":["paper-plan","REPO","EVENT.json","HARNESS_SHA","PLAN.json"],"schema":"mathesis.paper-contribution.v1","grants_credit":false},
+    {"id":"kernel-verified","authority":"existing-offline-Comparator-Lean-NanoDa","command":["paper-verify","PLAN.json","PINNED_WORKSPACE","OUTPUT/receipt.json"],"schema":"mathesis.paper-contribution.v1","grants_credit":false},
+    {"id":"exact-outcome","authority":"mathesis-proof-harness","command":["paper-aggregate","PLAN.json","OUTPUT/receipt.json"],"outcomes":["proved","disproved","source-conflict"],"grants_credit":false},
+    {"id":"original-evidence-preserved","authority":"existing-trusted-paper-publisher","command":["paper-publish","EVENT.json","OWNER/REPO","HARNESS_SHA"],"schema":"mathesis.paper-accepted-proof.v1","auto_merge_requires":["protected registry auto_merge=true","provider-confirmed strict branch protection","Mathesis paper proof required check","all configured repository gates","exact candidate head"],"credit_authority":"existing Mathesis discovery/eligible-credit rules"}
+  ],
+  "demo": {"path":"docs/layer-mathesis/harness/demo","research":false,"credit":false,"published_target":false}
+}

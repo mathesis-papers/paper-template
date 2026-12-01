@@ -39,7 +39,9 @@ its paper repository. Owners use [PROPOSITION.md](PROPOSITION.md) for complete
 definitions, statement, source correspondence and concrete value before admission;
 [PROOF_SUBMISSION.md](PROOF_SUBMISSION.md) supplies the fixed CI standard,
 actual outcomes and repair steps. The existing Mathesis Rust harness owns this
-protocol; this layer supplies guides, not another verifier or registry. Mathesis
+protocol. This layer installs its real pinned environment and trusted workflows
+through [the native harness setup](HARNESS.md), with a Lean starter/demo and
+real-core integration tests. It adds no verifier or task registry. Mathesis
 aggregates paper targets and existing shared requests in one global pool and
 leaderboard. Independent paper targets need no shared-request registration or
 Trureturing export; existing request identities and completion rules persist.
