@@ -4,7 +4,7 @@
   "version": "0.8.3",
   "files": {
     ".github/workflows/layer-mathesis-check.yml": {
-      "sha256": "f473a802c2d81aa889fa47dda99523f0227d95e4db8aa4ab43f2fc53defa542a",
+      "sha256": "9c38ca06ba45a21d71c85307687c54dac08a3a1d3f3b8dd67956262c7bfd8ef0",
       "mode": "100644"
     },
     ".github/workflows/layer-mathesis-zenodo.yml": {
@@ -12,7 +12,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/CHANGELOG.md": {
-      "sha256": "50dfe0700d0ac0fd7e8a661a3bd8b39c304a2d8473fbdc089e644378ec051737",
+      "sha256": "50d850ddce8068bab3ad5f689ee9e9da3f3adb880bb6565f6b5e85f7f5fd3516",
       "mode": "100644"
     },
     "docs/layer-mathesis/CONTRIBUTE.md": {
@@ -20,7 +20,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/HARNESS.md": {
-      "sha256": "48b2e3460407c051bfe458843e854a77d30b260c09aa0668c5701bd5e158c82b",
+      "sha256": "37a7b3e235fbdb8078d5769f15f2aae34034c322e53539d086d005a0add8ce72",
       "mode": "100644"
     },
     "docs/layer-mathesis/LAYOUT.md": {
@@ -60,7 +60,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/UPSTREAM-PINS.md": {
-      "sha256": "15cc85a8c7860c56c61931bfad1fd2522bb5cea4395722ecc685974c0ccd9d0e",
+      "sha256": "546bffb23391d768e42b92abf6b9af6821f1b81019369b44f72cf9a6dc81e91c",
       "mode": "100644"
     },
     "docs/layer-mathesis/harness/demo/.gitignore": {
@@ -131,8 +131,20 @@
       "sha256": "4f90784cdca03574d3725d3f063ba2a91171c797f032125d921d0dd9fac8dd4c",
       "mode": "100644"
     },
+    "docs/layer-mathesis/harness/guides/PROOF_SUBMISSION.md": {
+      "sha256": "71467582762e1e38664ce62f07604ad8daee260bfc13ee4d90762a32567baade",
+      "mode": "100644"
+    },
+    "docs/layer-mathesis/harness/guides/PROPOSITION.md": {
+      "sha256": "2aab930cd11b909732c07330a588019648ad87573a17889d12c2a13ac22ecf81",
+      "mode": "100644"
+    },
+    "docs/layer-mathesis/harness/guides/README.md": {
+      "sha256": "15ff1a123e6653e7bfd95ec0a206fdaf80130a3d558b2898b1accedc3637fe05",
+      "mode": "100644"
+    },
     "docs/layer-mathesis/harness/harness.lock.json": {
-      "sha256": "3dbe2cbb73927614c6ff64b7dd8b18963262a0f9c506c607ab425ce1cf08671c",
+      "sha256": "131d1a52e85b314bdb596aee5fe7fbaeb9e5e9e7a3bdfcf9571f3087cb01b932",
       "mode": "100644"
     },
     "docs/layer-mathesis/harness/profiles/mathlib/lake-manifest.json": {
@@ -232,7 +244,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/harness.rs": {
-      "sha256": "0a69f74b49bea2bcd51b536264384ac034e75dae70f5f979ddedddbeeb140de0",
+      "sha256": "f2bf89b45488ac7039710b22badb9090333a6447d12a80e8a627b40010442ee8",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/history.rs": {
@@ -288,7 +300,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/tests/harness_assets.rs": {
-      "sha256": "3d446fbc47b1dd435720431bdc741a67b913c2e7822b8caccc5e061db3a442bf",
+      "sha256": "0fcadc7ce63deb66a7c013295185baed7a9681d3b79cf3878b18fccaca50f9f3",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/tests/site_media.rs": {

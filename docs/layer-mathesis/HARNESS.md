@@ -17,7 +17,8 @@ bash docs/layer-mathesis/mathesis harness-setup --repository OWNER/PAPER --branc
 
 This creates real `lean/environment/lean-toolchain`, `lakefile.toml` and
 `lake-manifest.json`, the native `lean/targets.json` registry, concrete
-`.github/workflows/paper-proof.yml` and `paper-publish.yml`, and a selected
+`.github/workflows/paper-proof.yml` and `paper-publish.yml`, the core's current
+`lean/README.md`, `PROPOSITION.md` and `PROOF_SUBMISSION.md`, and a selected
 Chrono Harness tool configuration under `lean/engineering/`. It also installs a
 complete Lake demo at `lean/demo/`, with `Target` and `Solution` library targets.
 The Mathlib-only
@@ -39,7 +40,7 @@ If that exact clean checkout already supplied a built checker, also pass
 `--checker-binary /absolute/path/to/mathesis-proof-harness` before the delegated
 `paper-…` command. This explicitly trusts the caller's tool binary; the checkout
 must still match the locked revision, and both paths must be outside the paper.
-Setup still compares its exported environment and workflows to the locked assets.
+Setup still compares its exported environment, workflows and guides to the locked assets.
 This mode performs no Cargo build, download or toolchain installation. Ordinary
 builds honor `CARGO_TARGET_DIR`; without it they use the paper's `.cache/`.
 For example, from the paper root:
@@ -72,6 +73,15 @@ fabricate a supported audit or mark a research target ready. The [proposition
 guide](PROPOSITION.md) explains what the real source/audit must cover. Use the
 current core producer/intake entry point when supplied by the owning pipeline;
 this layer exposes its existing paper CLI without a duplicate preparation engine.
+
+The admitted core is `55048672a6a06975ea8b588e2d4e93f374581cda` (merged
+PR #188). Its shared `preparation-check` JSON interface provides the
+`paper-registry` and `paper-validate` actions consumed by the native catalog
+producer. The latter prepares a source/audit-bound maintenance candidate with
+`admitted: false` and `proof_credit: false`; protected owner admission and pinned
+elaboration still belong to the existing authorities. These are core preflight
+actions, not extra `paper-…` CLI commands or a template-owned validation policy.
+The delegated layer command remains limited to the existing paper CLI.
 
 The following are executable core commands, using the pinned native package:
 
@@ -168,8 +178,20 @@ caller-supplied exact core binary and make no network/Lean calls:
 
 ```sh
 export MATHESIS_TEST_PAPER_HARNESS=/absolute/path/to/pinned/mathesis-proof-harness
+export MATHESIS_TEST_PAPER_HARNESS_SOURCE=/absolute/path/to/exact-clean-core
 cargo test --locked --manifest-path docs/layer-mathesis/native/Cargo.toml --test harness_assets --jobs 1
 ```
+
+The source checkout must be clean at the locked core revision, outside the paper
+repository. The caller explicitly trusts that binary as built from that source;
+the tests reuse setup's source/binary checks and never build it themselves. They
+compare installed and prepared guides to the exact core snapshots, exercise both
+shared preflight actions with source/audit/target failures, and preserve the
+existing exact-target, maintenance, tampering and optional-library checks. The
+owned **Runnable paper harness assets** job builds and tests this same pin.
+Results previously obtained with `3e1873a…` do not accept this pin; rerun the
+current-core tests and the existing CI gates. No current-core runtime, kernel or
+CI acceptance is inferred from the static asset comparison.
 
 The real kernel test is opt-in on the caller's prepared **Linux**
 Lean/Comparator/NanoDa resource, under its existing sandbox configuration:

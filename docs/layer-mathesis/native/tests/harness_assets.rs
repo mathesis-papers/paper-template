@@ -4,8 +4,9 @@ use mathesis_layer::{harness, layout::Layer, util::*};
 use serde_json::{json as v, Value};
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
 };
 
 const ID: &str = "binomial-smoke";
@@ -28,7 +29,16 @@ fn checker() -> Option<PathBuf> {
     if path.is_none() {
         eprintln!("SKIPPED live core replay: supply MATHESIS_TEST_PAPER_HARNESS at harness.lock.json's exact revision");
     }
-    path.map(|p| p.canonicalize().unwrap())
+    path.map(|p| {
+        let source = std::env::var_os("MATHESIS_TEST_PAPER_HARNESS_SOURCE")
+            .map(PathBuf::from)
+            .expect(
+                "supply the exact clean MATHESIS_TEST_PAPER_HARNESS_SOURCE for the trusted binary",
+            );
+        // Reuse the production trust boundary; do not build or install here.
+        let root = tempfile::tempdir().unwrap();
+        harness::binary(&layer(), root.path(), Some(&source), Some(&p)).unwrap()
+    })
 }
 fn ok(output: Output) -> String {
     assert!(
@@ -83,6 +93,19 @@ fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 fn asset_lock_is_complete_and_stages_have_one_existing_authority() {
     let layer = layer();
     let lock = harness::lock(&layer).unwrap();
+    let workflow = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.github/workflows/layer-mathesis-check.yml"),
+    )
+    .unwrap();
+    assert!(workflow.contains(&format!(
+        "          ref: {}\n",
+        string(&lock["core"]["revision"]).unwrap()
+    )));
+    assert!(workflow.contains(&format!(
+        "          toolchain: {}\n",
+        string(&lock["core"]["rust_toolchain"]).unwrap()
+    )));
     assert!(lock["files"].as_object().unwrap().len() >= 17);
     for path in entries(&harness::assets(&layer)).unwrap() {
         if path.is_file() && path.file_name().unwrap() != "harness.lock.json" {
@@ -150,6 +173,12 @@ fn real_core_setup_exports_both_profiles_preserves_authored_work_and_refuses_con
         assert_eq!(registry["auto_merge"], true);
         assert_eq!(registry["targets"], v!({}));
         assert!(registry["primary"].is_null());
+        for name in ["README.md", "PROPOSITION.md", "PROOF_SUBMISSION.md"] {
+            assert_eq!(
+                fs::read(root.path().join("lean").join(name)).unwrap(),
+                fs::read(harness::assets(&layer()).join("guides").join(name)).unwrap()
+            );
+        }
         assert_eq!(
             fs::read_to_string(root.path().join("lean/demo/Target.lean")).unwrap(),
             demo("Target.lean")
@@ -224,6 +253,7 @@ fn fixture_profile(checker: &Path, profile: &str) -> (tempfile::TempDir, String)
     let reading = v!({"en":{"title":"Non-credit binomial smoke","statement":"For all integers a and b, (a+b)^2 = a^2 + 2ab + b^2.","value":"Tests exact proposition, source binding and kernel checks; no research contribution."},"zh":{"title":"无贡献积分的二项式冒烟样例","statement":"对所有整数 a、b，(a+b)^2 = a^2 + 2ab + b^2。","value":"验证精确命题、原文绑定与内核检查的接口，不构成研究贡献。"}});
     let mut proposal = v!({"schema":"mathesis.paper-target-proposal.v1","repository":REPO,"target_id":ID,"source_digest":source_binding["sha256"],"source":source_binding,"kind":"written-result","producer_operation":"synthetic-fixture-author","target":{"state":"preparing","lean":lean,"target_digest":hash(lean.as_bytes())},"environment":registry["environment"],"sources":{"source.md":{"sha256":hash(source.as_bytes())}},"clauses":[{"id":"whole","source":"source.md","excerpt":source,"lean_fragment":"∀ a b : ℤ, (a + b) ^ 2 = a ^ 2 + 2 * a * b + b ^ 2"}],"review_scope":scope});
     for locale in ["en", "zh"] {
+        proposal["reading"][locale]["title"] = reading[locale]["title"].clone();
         for field in ["statement", "motivation", "credit", "contribution"] {
             proposal["reading"][locale][field] = v!(source);
         }
@@ -279,6 +309,83 @@ fn plan(checker: &Path, repo: &Path, base: &str, output: &Path) -> Output {
         .output()
         .unwrap()
 }
+
+fn preflight(checker: &Path, request: &Value) -> Output {
+    let mut child = Command::new(checker)
+        .arg("preparation-check")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::to_vec(request).unwrap())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn real_core_shared_preflight_preserves_source_and_admission_boundaries() {
+    let Some(checker) = checker() else {
+        return;
+    };
+    for profile in ["mathlib", "trureturing"] {
+        let (root, _) = fixture_profile(&checker, profile);
+        let before = snapshot(root.path());
+        let mut registry = json(&root.path().join("lean/targets.json")).unwrap();
+        registry["primary"] = Value::Null;
+        registry["targets"] = v!({});
+        let registry_request = v!({"schema":"mathesis.preparation-check.v1",
+            "action":"paper-registry","registry":registry});
+        let validated: Value =
+            serde_json::from_str(&ok(preflight(&checker, &registry_request))).unwrap();
+        assert_eq!(validated, v!({"validated":true}));
+        let mut invalid = registry_request.clone();
+        invalid["registry"]["unknown_policy"] = v!(true);
+        assert!(!preflight(&checker, &invalid).status.success());
+
+        let proposal = json(
+            &root
+                .path()
+                .join(format!("lean/preparation/{ID}/proposal.json")),
+        )
+        .unwrap();
+        let audit = json(
+            &root
+                .path()
+                .join(format!("lean/preparation/{ID}/audit.json")),
+        )
+        .unwrap();
+        let request = v!({"schema":"mathesis.preparation-check.v1",
+            "action":"paper-validate","registry":registry,"target_id":ID,
+            "proposal":proposal,"audit":audit,"source":demo("Source.md")});
+        let candidate: Value = serde_json::from_str(&ok(preflight(&checker, &request))).unwrap();
+        assert_eq!(candidate["admitted"], false);
+        assert_eq!(candidate["proof_credit"], false);
+        assert_eq!(
+            candidate["registry"]["targets"][ID]["target_digest"],
+            hash(demo("Target.lean").as_bytes())
+        );
+        assert!(candidate["registry"]["targets"][ID]["review"]["evidence"].is_null());
+        for field in ["source", "audit", "proposal"] {
+            let mut invalid = request.clone();
+            match field {
+                "source" => invalid["source"] = v!("Changed original source"),
+                "audit" => invalid["audit"]["clauses"][0]["verdict"] = v!("gap"),
+                _ => invalid["proposal"]["target"]["lean"] = v!(demo("TamperedTarget.lean")),
+            }
+            assert!(
+                !preflight(&checker, &invalid).status.success(),
+                "{profile}: changed {field} must fail the existing core validator"
+            );
+        }
+        assert_eq!(snapshot(root.path()), before);
+    }
+}
+
 #[test]
 fn real_core_plans_exact_demo_and_rejects_proof_with_target_tampering() {
     let Some(checker) = checker() else {
@@ -410,6 +517,19 @@ fn real_core_prepares_editable_helpers_and_plans_optional_library_imports() {
         write(&proof, &solution).unwrap();
         ok(prepare());
         let workspace = root.path().join(format!("lean/.proof-work/{ID}"));
+        for name in ["README.md", "PROPOSITION.md", "PROOF_SUBMISSION.md"] {
+            assert_eq!(
+                fs::read(workspace.join(name)).unwrap(),
+                fs::read(harness::assets(&layer()).join("guides").join(name)).unwrap()
+            );
+        }
+        let notes = workspace.join("PROPOSITION.md");
+        write(&notes, "Contributor's own source notes\n").unwrap();
+        ok(prepare());
+        assert_eq!(
+            fs::read_to_string(&notes).unwrap(),
+            "Contributor's own source notes\n"
+        );
         assert_eq!(
             workspace.join("Solution.lean").canonicalize().unwrap(),
             proof.canonicalize().unwrap()

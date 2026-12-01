@@ -2,6 +2,7 @@
 
 ## [0.8.3] - 2026-12-01
 
+- Pin the admitted Mathesis core `55048672a6a06975ea8b588e2d4e93f374581cda` and its verified official archive; align the runnable asset CI checkout. Lock and compare its actual exported guides, retain unchanged workflow/environment/engineering bytes, and add shared paper-registry/paper-validate preflight regression coverage without granting admission or proof credit. Earlier tests against `3e1873a…` remain historical; current-core native and CI acceptance must run separately.
 - Replace the browser-first route from 0.8.2 with ordinary Git/editor/own-AI proof PRs; browser editing and local builds are optional. Keep the bilingual entry focused on target, source, value, editable files and destination.
 - Add reusable useful-proposition and exact-proof-CI templates: complete source-faithful statements and admission before readiness, then immutable trusted inputs, proof-only scope, actual kernel evidence, named outcomes and failure repairs.
 - Explain automatic original-evidence preservation and eligible credit without repeated mathematical approval or mandatory library export. Scope shared-request instructions to their canonical route; independent paper targets use the existing Mathesis Rust harness and global pool.

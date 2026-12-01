@@ -193,10 +193,13 @@ pub fn install_with(
             files.insert(name, fs::read(path)?);
         }
     }
-    // Check the real exported environment/workflows against the released assets.
+    // Check the real exported environment, workflows and guides against the
+    // exact core assets. Authored paper files remain subject to conflict checks.
     for (name, expected) in object(&lock["files"])? {
         let destination = if let Some(name) = name.strip_prefix(&format!("profiles/{profile}/")) {
             Some(format!("lean/environment/{name}"))
+        } else if let Some(name) = name.strip_prefix("guides/") {
+            Some(format!("lean/{name}"))
         } else {
             name.strip_prefix("workflows/")
                 .map(|n| format!(".github/workflows/{n}"))
@@ -210,7 +213,7 @@ pub fn install_with(
                 let bytes = fs::read(assets(layer).join(name))?;
                 require(
                     hash(&bytes) == string(expected)?,
-                    "profile snapshot differs",
+                    "core asset snapshot differs",
                 )?;
                 bytes
             };

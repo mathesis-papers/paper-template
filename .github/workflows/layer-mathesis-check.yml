@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: the-omega-institute/mathesis
-          ref: 3e1873a56bcf5ea65c00bf4c2605dd96930fc70a
+          ref: 55048672a6a06975ea8b588e2d4e93f374581cda
           path: .cache/paper-harness-checker
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
@@ -33,6 +33,7 @@ jobs:
       - name: Replay installation, both profiles, exact planning and target tampering
         env:
           MATHESIS_TEST_PAPER_HARNESS: ${{ github.workspace }}/.cache/mathesis-harness-tests/release/mathesis-proof-harness
+          MATHESIS_TEST_PAPER_HARNESS_SOURCE: ${{ github.workspace }}/.cache/paper-harness-checker
         run: |
           cargo test --locked --jobs 1 --manifest-path docs/layer-mathesis/native/Cargo.toml \
             --test harness_assets -- --nocapture

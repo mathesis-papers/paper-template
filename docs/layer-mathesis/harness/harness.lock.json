@@ -2,9 +2,9 @@
   "schema": "mathesis.paper-harness-assets.v1",
   "core": {
     "repository": "the-omega-institute/mathesis",
-    "revision": "3e1873a56bcf5ea65c00bf4c2605dd96930fc70a",
-    "source_archive": "https://codeload.github.com/the-omega-institute/mathesis/tar.gz/3e1873a56bcf5ea65c00bf4c2605dd96930fc70a",
-    "source_archive_sha256": "ac071a2a095d52b402fac3845f2251d331787365135293ad7b02e69a779ae011",
+    "revision": "55048672a6a06975ea8b588e2d4e93f374581cda",
+    "source_archive": "https://codeload.github.com/the-omega-institute/mathesis/tar.gz/55048672a6a06975ea8b588e2d4e93f374581cda",
+    "source_archive_sha256": "1746a603982324a29c04be8ff8d50d73bbd9aa2a573f65b6e5491fa26db05161",
     "rust_toolchain": "1.95.0"
   },
   "engineering_reference": {
@@ -35,6 +35,9 @@
     "engineering/.config/mise/conf.d/selected-chrono-harness.toml": "6e95dd135c898527448fba27bee09ae18b2766be09facacedaa3af78039c4d57",
     "engineering/.gitignore": "20c491d28562b599f390d9c38c7ed0764e80609ef391e3b4e1cd5c6006a369c3",
     "engineering/paper-layout.json": "4f90784cdca03574d3725d3f063ba2a91171c797f032125d921d0dd9fac8dd4c",
+    "guides/PROOF_SUBMISSION.md": "71467582762e1e38664ce62f07604ad8daee260bfc13ee4d90762a32567baade",
+    "guides/PROPOSITION.md": "2aab930cd11b909732c07330a588019648ad87573a17889d12c2a13ac22ecf81",
+    "guides/README.md": "15ff1a123e6653e7bfd95ec0a206fdaf80130a3d558b2898b1accedc3637fe05",
     "profiles/mathlib/lake-manifest.json": "1bb9bfa56d042f2064d7a53a80f643e9cb1c9104bc1447a26153c267179922ed",
     "profiles/mathlib/lakefile.toml": "955328a13ab3502ad02eae34a5944807286d2cf003a6ae4b4930823759a7f39b",
     "profiles/mathlib/lean-toolchain": "ca5f1f601d34c49079e38d7e7041eb0f2a9c227fbc1df0f404820069a052330c",
