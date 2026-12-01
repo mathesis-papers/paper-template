@@ -192,18 +192,28 @@ cargo test --locked --manifest-path docs/layer-mathesis/native/Cargo.toml --test
 
 The source checkout must be clean at the locked core revision, outside the paper
 repository. The caller explicitly trusts that binary as built from that source;
-the tests reuse setup's source/binary checks and require the prepared release
-checker to remain unchanged through Cargo's normal cache checks. They
+the tests reuse setup's source/binary checks. They
 compare installed and prepared guides to the exact core snapshots, exercise both
 shared preflight actions with source/audit/target failures, and preserve the
 existing exact-target, maintenance, tampering and optional-library checks. The
-clean-parent replay test also reuses the caller's installed Rust homes and
-prepared release target through the repository-private layout. It clears the
-parent environment, exercises cached and supplied layer binaries with
-`MATHESIS_LAYER_NO_BUILD=1`, repeats setup without `--checker-binary`, and delegates
-`paper-prepare` to the actual pinned core. It checks authored bytes, prepared
-workspace links, unchanged checker bytes/mtime and unchanged installed toolchains;
-no second toolchain or build cache is created. Prepare the locked Rust toolchain
+clean-parent replay test reuses the caller's installed Rust homes and release
+target through one stable repository-private layout. Its parent PATH retains
+real host utilities and the system C linker and excludes Cargo, Rustup and rustc.
+A one-time setup prepares the checker under those private home aliases in the
+same shared target. This fixture preparation may compile: Cargo fingerprints
+include lexical registry source paths, so the CI build under global Rust homes
+does not establish a warm private-user cache. The test records that preparation
+separately; it does not count it as a user replay.
+
+After preparation, fresh parent processes clear the environment and exercise
+cached and supplied layer binaries with `MATHESIS_LAYER_NO_BUILD=1`, repeat setup
+without `--checker-binary`, and delegate `paper-prepare` to the actual pinned
+core. All calls keep the same private homes, cached core source path and target;
+the parent needs no manual Rust environment changes. Every replay must compile
+no crates, preserve Cargo fingerprint bytes and invocation timestamps, and
+preserve the prepared checker's bytes and mtime. The test also
+checks authored/admitted bytes, workspace links and unchanged installed toolchains.
+It creates no second toolchain or target cache. Prepare the locked Rust toolchain
 and release checker first, as in the existing CI job. To run only this regression:
 
 ```sh

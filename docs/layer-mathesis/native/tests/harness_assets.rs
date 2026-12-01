@@ -306,10 +306,17 @@ fn clean_parent_replays_private_rust_through_cached_and_supplied_runtimes() {
     let Some(checker) = checker() else {
         return;
     };
-    // Keep real host utilities available while excluding every system/user
-    // Rust path, including machines that package Cargo in /usr/bin.
+    // Keep the supported host utilities and C linker available while excluding
+    // every Rust path, including machines that package Cargo in /usr/bin.
     let parent_tools = tempfile::tempdir().unwrap();
-    for name in ["dirname", "cat", "cut", "git"] {
+    for name in ["dirname", "cat", "cut", "git", "cc", "as", "ld", "ar"]
+        .into_iter()
+        .chain(if cfg!(target_os = "macos") {
+            Some("xcrun")
+        } else {
+            None
+        })
+    {
         let executable = ok(Command::new("/bin/sh")
             .args(["-c", "command -v \"$1\"", "fixture", name])
             .output()
@@ -322,9 +329,11 @@ fn clean_parent_replays_private_rust_through_cached_and_supplied_runtimes() {
         .unwrap());
     let sha = Path::new(sha.trim());
     symlink(sha, parent_tools.path().join(sha.file_name().unwrap())).unwrap();
-    // Reuse the caller's prepared release target and installed Rust. These
-    // links model the private-bootstrap layout without a second installation,
-    // source download, build cache or replacement checker.
+    // Reuse the caller's release target and installed Rust. Private-home aliases
+    // change lexical registry source paths in Cargo fingerprints, so a target
+    // prepared under global homes is not yet this private user's warm cache.
+    // One initial setup below prepares it in the same environment as replay,
+    // without a second installation, source download or target directory.
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     let cargo_home = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
@@ -358,78 +367,135 @@ fn clean_parent_replays_private_rust_through_cached_and_supplied_runtimes() {
     );
     assert_eq!(checker.parent().unwrap().file_name().unwrap(), "release");
     let target = checker.parent().unwrap().parent().unwrap();
-    let checker_before = (
-        digest(&checker).unwrap(),
-        fs::metadata(&checker).unwrap().modified().unwrap(),
-    );
     let runtime = Path::new(env!("CARGO_BIN_EXE_mathesis-layer"));
     let identity = ok(Command::new(runtime)
         .arg("runtime-identity")
         .output()
         .unwrap());
 
-    for supplied_runtime in [false, true] {
-        let (root, _) = fixture(&checker);
-        let root = root.path();
-        let launcher = launcher_fixture(root);
-        // The independent parent has no Rust environment to inherit.
-        assert!(!Command::new("/bin/bash")
-            .env_clear()
-            .env("PATH", parent_tools.path())
-            .args(["-c", "command -v cargo || command -v rustup"])
-            .output()
-            .unwrap()
-            .status
-            .success());
-        let private = root.join(".cache/mathesis-rust");
-        fs::create_dir_all(&private).unwrap();
-        symlink(&cargo_home, private.join("cargo")).unwrap();
-        symlink(&rustup_home, private.join("rustup")).unwrap();
-        let cached_runtime = root.join(format!(
-            ".cache/mathesis-layer/{}/target/release/mathesis-layer",
-            identity.trim()
-        ));
-        fs::create_dir_all(cached_runtime.parent().unwrap()).unwrap();
-        symlink(runtime, &cached_runtime).unwrap();
-        let core_cache = root.join(format!(".cache/mathesis-paper-harness/{revision}"));
-        fs::create_dir_all(&core_cache).unwrap();
-        symlink(&source, core_cache.join("source")).unwrap();
+    // Both layer routes replay one private user's setup. Keep the source path,
+    // private homes and shared target identical throughout this fixture.
+    let (root, _) = fixture(&checker);
+    let root = root.path();
+    let launcher = launcher_fixture(root);
+    assert!(!Command::new("/bin/bash")
+        .env_clear()
+        .env("PATH", parent_tools.path())
+        .args([
+            "-c",
+            "command -v cargo || command -v rustup || command -v rustc",
+        ])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let private = root.join(".cache/mathesis-rust");
+    fs::create_dir_all(&private).unwrap();
+    symlink(&cargo_home, private.join("cargo")).unwrap();
+    symlink(&rustup_home, private.join("rustup")).unwrap();
+    let cached_runtime = root.join(format!(
+        ".cache/mathesis-layer/{}/target/release/mathesis-layer",
+        identity.trim()
+    ));
+    fs::create_dir_all(cached_runtime.parent().unwrap()).unwrap();
+    symlink(runtime, &cached_runtime).unwrap();
+    let core_cache = root.join(format!(".cache/mathesis-paper-harness/{revision}"));
+    fs::create_dir_all(&core_cache).unwrap();
+    symlink(&source, core_cache.join("source")).unwrap();
 
-        let call = || {
-            let mut command = clean_launcher(root, &launcher, parent_tools.path());
-            command.env("CARGO_TARGET_DIR", target);
-            if supplied_runtime {
-                command.env("MATHESIS_LAYER_BIN", runtime);
-            }
-            command
-        };
-        let setup = || {
-            let mut command = call();
-            command.args(["harness-setup", "--repository", REPO]);
-            // Cover both existing core source-selection routes as well as
-            // both layer fast paths, with no --checker-binary escape hatch.
-            if supplied_runtime {
-                command.arg("--checker-source").arg(&source);
-            }
-            ok(command.output().unwrap());
-        };
-        write(
-            &root.join(format!("lean/proofs/{ID}/Solution.lean")),
-            demo("Solution.lean"),
-        )
+    let call = |supplied_runtime| {
+        let mut command = clean_launcher(root, &launcher, parent_tools.path());
+        command.env("CARGO_TARGET_DIR", target);
+        if supplied_runtime {
+            command.env("MATHESIS_LAYER_BIN", runtime);
+        }
+        command
+    };
+    write(
+        &root.join(format!("lean/proofs/{ID}/Solution.lean")),
+        demo("Solution.lean"),
+    )
+    .unwrap();
+    let before = snapshot(root);
+    let (_temporary, evidence) = output_directory("clean-parent-private-rust");
+    let preparation = call(false)
+        .args(["harness-setup", "--repository", REPO])
+        .output()
         .unwrap();
-        let before = snapshot(root);
-        setup();
-        setup();
+    record_command(&evidence, "fixture-preparation", &preparation);
+    ok(preparation);
+    eprintln!(
+        "Completed one-time private-environment fixture preparation in the shared target; Cargo may compile during this preparation. Replay assertions start here."
+    );
+    assert_eq!(
+        snapshot(root),
+        before,
+        "initial setup preserves paper bytes"
+    );
+    let checker_before = (
+        digest(&checker).unwrap(),
+        fs::metadata(&checker).unwrap().modified().unwrap(),
+    );
+    // The adapter captures successful Cargo output. Inspect its actual build
+    // fingerprints, including invocation timestamps, instead of treating empty
+    // wrapper stderr as evidence that Cargo compiled nothing.
+    let fingerprints = || {
+        entries(&target.join("release/.fingerprint"))
+            .unwrap()
+            .into_iter()
+            .filter(|path| path.is_file())
+            .map(|path| {
+                let state = (
+                    digest(&path).unwrap(),
+                    fs::metadata(&path).unwrap().modified().unwrap(),
+                );
+                (path, state)
+            })
+            .collect::<Vec<_>>()
+    };
+    let fingerprints_before = fingerprints();
+    assert!(!fingerprints_before.is_empty());
+    let replay = |name: &str, command: &mut Command| {
+        let output = command.output().unwrap();
+        record_command(&evidence, name, &output);
+        let stdout = ok(output);
+        assert!(
+            fingerprints() == fingerprints_before,
+            "{name}: warm replay must preserve Cargo fingerprints and invocation timestamps"
+        );
+        assert_eq!(
+            (
+                digest(&checker).unwrap(),
+                fs::metadata(&checker).unwrap().modified().unwrap()
+            ),
+            checker_before,
+            "{name}: the private-environment checker must not rebuild"
+        );
+        stdout
+    };
+
+    for supplied_runtime in [false, true] {
+        let route = if supplied_runtime {
+            "supplied"
+        } else {
+            "cached"
+        };
+        let before_setup = snapshot(root);
+        for attempt in 1..=2 {
+            replay(
+                &format!("{route}-setup-{attempt}"),
+                call(supplied_runtime).args(["harness-setup", "--repository", REPO]),
+            );
+        }
         assert_eq!(
             snapshot(root),
-            before,
+            before_setup,
             "setup replay must preserve all authored paper bytes"
         );
-        let prepared = ok(call()
-            .args(["harness", "paper-prepare", ".", ID])
-            .output()
-            .unwrap());
+        let prepared = replay(
+            &format!("{route}-paper-prepare"),
+            call(supplied_runtime).args(["harness", "paper-prepare", ".", ID]),
+        );
         assert!(!prepared.trim().is_empty());
         let workspace = root.join(format!("lean/.proof-work/{ID}"));
         assert_eq!(
@@ -446,35 +512,36 @@ fn clean_parent_replays_private_rust_through_cached_and_supplied_runtimes() {
             fs::read_to_string(root.join(format!("lean/proofs/{ID}/Solution.lean"))).unwrap(),
             demo("Solution.lean")
         );
-        assert_eq!(
-            (
-                digest(&checker).unwrap(),
-                fs::metadata(&checker).unwrap().modified().unwrap()
-            ),
-            checker_before,
-            "the prepared checker must not rebuild"
-        );
-
-        // Explicit checker mode must still work without any Rust environment.
-        fs::remove_file(private.join("cargo")).unwrap();
-        fs::remove_file(private.join("rustup")).unwrap();
-        ok(call()
+        for (name, bytes) in &before {
+            assert_eq!(
+                fs::read(root.join(name)).unwrap(),
+                *bytes,
+                "{route}: preparation preserves existing {}",
+                name.display()
+            );
+        }
+    }
+    // Explicit checker mode must still work without any Rust environment.
+    fs::remove_file(private.join("cargo")).unwrap();
+    fs::remove_file(private.join("rustup")).unwrap();
+    for supplied_runtime in [false, true] {
+        ok(call(supplied_runtime)
             .args(["harness-setup", "--repository", REPO, "--checker-source"])
             .arg(&source)
             .arg("--checker-binary")
             .arg(&checker)
             .output()
             .unwrap());
-        // NO_BUILD still fails on a cache miss instead of bootstrapping.
-        fs::remove_file(&cached_runtime).unwrap();
-        let missing = clean_launcher(root, &launcher, parent_tools.path())
-            .arg("runtime-identity")
-            .output()
-            .unwrap();
-        assert!(!missing.status.success());
-        assert!(String::from_utf8_lossy(&missing.stderr).contains("native runtime is absent"));
-        assert_eq!(fs::read_dir(&private).unwrap().count(), 0);
     }
+    // NO_BUILD still fails on a cache miss instead of bootstrapping.
+    fs::remove_file(&cached_runtime).unwrap();
+    let missing = clean_launcher(root, &launcher, parent_tools.path())
+        .arg("runtime-identity")
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("native runtime is absent"));
+    assert_eq!(fs::read_dir(&private).unwrap().count(), 0);
     assert_eq!(
         installed_toolchains(),
         toolchains_before,
