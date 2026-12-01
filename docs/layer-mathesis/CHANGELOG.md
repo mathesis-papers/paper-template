@@ -1,5 +1,12 @@
 # Mathesis layer changelog
 
+## [0.8.3] - 2026-12-01
+
+- Replace the browser-first route from 0.8.2 with ordinary Git/editor/own-AI proof PRs; browser editing and local builds are optional. Keep the bilingual entry focused on target, source, value, editable files and destination.
+- Add reusable useful-proposition and exact-proof-CI templates: complete source-faithful statements and admission before readiness, then immutable trusted inputs, proof-only scope, actual kernel evidence, named outcomes and failure repairs.
+- Explain automatic original-evidence preservation and eligible credit without repeated mathematical approval or mandatory library export. Scope shared-request instructions to their canonical route; independent paper targets use the existing Mathesis Rust harness and global pool.
+- Update layer skills and owner entry points through the existing manifest contract. This documentation-only revision needs no migration or native runtime rebuild. Preserve paper-owned targets, proofs, environment/workflows, historical receipts, catalog bytes and upstream book evidence/pin ownership. Release tags, publisher refresh and consumer pins remain caller-owned.
+
 ## [0.8.2] - 2026-12-01
 
 - Make browser editing the primary bilingual paper-proof contribution route. Keep local workspace preparation optional and link to the central pinned CLI setup, including full-path invocation when the binary is absent from `PATH`.

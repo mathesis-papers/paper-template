@@ -1,5 +1,13 @@
 # Mathesis formalization requests and contributions
 
+This guide covers existing canonical shared requests, optional shared-library
+work, and the request registration required for upstream book `written-proof`
+badges. For an independent paper-owned target use [CONTRIBUTE.md](CONTRIBUTE.md);
+new paper targets need no mandatory shared request. Mathesis aggregates both
+origins in one global task pool and leaderboard. Keep existing request-backed
+claim/completion authority and original receipts; a paper PR cannot silently
+replace them or create duplicate credit.
+
 Use the existing [shared-request contract](../FORMALIZATION-REQUESTS.md),
 including its English title, complete statement, library comparison and `tbook`
 registration. Search open and closed issues by mathematical content before
@@ -41,7 +49,7 @@ canonical source. No new shared label or workflow is required.
 
 ## Claim work and contribute
 
-The public task list is
+The canonical task list for this shared-request route is
 [trureturing-requests](https://github.com/the-omega-institute/trureturing-requests/issues).
 Comment on the request with the exact scope you will tackle and the working
 branch/PR link; coordinate overlapping work there. A comment records intent,
@@ -63,7 +71,7 @@ condition. It is not a permanent mirror or an extra funded sync/CI service.
 Before use, inspect its actual repository/network protections, workflow events,
 permissions, secrets and cache access rather than assuming blanket inheritance
 behavior. Enabled workflows alone do not establish successful proof CI. The
-shared request remains the sole queue under either development route.
+shared request remains the canonical request queue under either development route.
 
 After upstream merge/freeze, record the full revision, declaration and exactly
 which clauses were proved. Leave a broader request open when only part is done.

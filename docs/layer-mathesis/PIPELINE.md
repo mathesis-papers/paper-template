@@ -1,5 +1,15 @@
 # Publisher and conversion pipeline
 
+For paper-owned proof contributions, use [CONTRIBUTE.md](CONTRIBUTE.md), the
+[useful-proposition admission worksheet](PROPOSITION.md) and the
+[exact-proof CI contract](PROOF_SUBMISSION.md). Owners admit complete source-bound
+targets once; contributors use Git/their own AI and a proof-only PR to that paper.
+The existing Rust harness and receipt publisher supply verification and evidence;
+Mathesis aggregates the global pool and eligible credit. Shared requests are an
+optional source for new independent paper targets; historical request-backed work
+keeps its canonical authority. The book publication/evidence gates below remain
+separate. No book-layer pin update can turn a paper receipt into a frozen GID.
+
 An existing collection may be migrated to authored reading with the catalog's
 local native collection-promotion preparation command. Mathesis layer 0.7.0 retains
 its publisher-owned `versions/vN/` snapshots using
@@ -210,8 +220,8 @@ same exact-version text; do not schedule separate short-guide and full-story
 generations. Missing sidecars do not prevent authoring from the frozen paper.
 Mathesis maintains this academic-paper editorial policy in its own layer,
 independently of the upstream monograph style, while reusing upstream tools.
-[REQUESTS.md](REQUESTS.md) defines source registration and community handoff.
-Ordinary contributors develop in their own forks and send focused PRs directly
+[REQUESTS.md](REQUESTS.md) defines shared-request source registration and handoff.
+Contributors on that route develop in their own forks and send focused PRs directly
 to upstream trureturing `dev` under its current rules; permitted upstream
 branches are also possible. The optional Mathesis fork serves only a named
 collaboration, not a required staging merge or permanent sync/CI service. The

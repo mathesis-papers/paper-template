@@ -37,14 +37,19 @@ limits with concrete examples; preserve technical statements and evidence in
 clearly introduced sections. Slides and video derive from that same checked
 story. Keep original authors and prior literature credited.
 
-Use [CONTRIBUTE.md](CONTRIBUTE.md) for a paper-owned proof target. The paper
-maintainer admits the source binding, fixed Lean statement and CI policy. A
-proof-only PR uses the harness check for contribution eligibility. Keep proof
-files in `lean/` and retain the original CI evidence in the paper repository.
+Use [CONTRIBUTE.md](CONTRIBUTE.md) for a paper-owned proof target, with Git and
+the contributor's own editor/AI. Before readiness, the paper maintainer uses
+[PROPOSITION.md](PROPOSITION.md) to admit the full definitions, statement, source
+correspondence, usefulness and pinned policy through the existing Rust harness.
+Then [PROOF_SUBMISSION.md](PROOF_SUBMISSION.md) governs one-target proof-only PRs:
+actual trusted CI and preserved original evidence establish eligible contribution
+without repeated mathematical approval. Keep proof files in `lean/`. Mathesis
+aggregates paper and existing request-backed evidence in one pool/leaderboard;
+independent paper targets need no shared request or upstream library export.
 
 Use [REQUESTS.md](REQUESTS.md) for the shared request route. Mark the Mathesis
 submission channel and exact paper version without taking credit for its
-original mathematics. Every contributor normally develops a focused branch in
+original mathematics. Contributors on that route normally develop a focused branch in
 their own fork and submits it directly to upstream trureturing `dev` under its
 current admission/review/CI rules. Use an upstream branch only when permitted.
 The shared request is the public coordination point; a Mathesis-fork merge is

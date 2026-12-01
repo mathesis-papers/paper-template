@@ -33,6 +33,17 @@ The authority split is exact:
 | Publisher / paper repository | Imported paper files, site/book metadata, bilingual exposition, result mapping and media |
 | Opted-in paper repository | Exact Lean target and source binding, pinned proof CI, proof files and original evidence under the [paper contribution protocol](CONTRIBUTE.md) |
 
+For proof participation, use [CONTRIBUTE.md](CONTRIBUTE.md): choose one ready
+target, work with Git and your own editor/AI, and submit one proof-only PR to
+its paper repository. Owners use [PROPOSITION.md](PROPOSITION.md) for complete
+definitions, statement, source correspondence and concrete value before admission;
+[PROOF_SUBMISSION.md](PROOF_SUBMISSION.md) supplies the fixed CI standard,
+actual outcomes and repair steps. The existing Mathesis Rust harness owns this
+protocol; this layer supplies guides, not another verifier or registry. Mathesis
+aggregates paper targets and existing shared requests in one global pool and
+leaderboard. Independent paper targets need no shared-request registration or
+Trureturing export; existing request identities and completion rules persist.
+
 A paper-level source URL, a variant theorem or a PR does not establish an exact
 claim's independent verification. Never promote catalog status from book work.
 Original authors and formalization contributors remain separate. A source

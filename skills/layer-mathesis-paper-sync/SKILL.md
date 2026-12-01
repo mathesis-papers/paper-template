@@ -74,9 +74,18 @@ This also exposes requests for unbadged remarks when the paper has no DOI; it
 does not waive written-proof evidence rules or change verification/credit.
 An exactly covered row cannot request a duplicate proof. See `REQUESTS.md`.
 
-For paper-owned proof targets follow `docs/layer-mathesis/CONTRIBUTE.md`. The
-paper owner admits the exact source and Lean binding and installs the shared
-Rust harness. Keep the target and its proof under `lean/`. The layer exposes
+For paper-owned proof targets follow `docs/layer-mathesis/CONTRIBUTE.md` and
+[PROPOSITION.md](../../docs/layer-mathesis/PROPOSITION.md) for complete definitions, quantified statement, boundaries,
+nonvacuity, source correspondence and concrete use before readiness. The owner
+admits original proposal/audit bytes, exact Lean binding and pinned CI through
+the existing Rust harness; no new schema or queue belongs in this layer.
+[PROOF_SUBMISSION.md](../../docs/layer-mathesis/PROOF_SUBMISSION.md) then governs Git/own-AI single-target proof PRs to the
+paper, actual kernel evidence and automatic eligible credit without repeated
+mathematical approval. Keep target/proof under `lean/` and preserve original
+source, contributor, checker, run/attempt and receipt bytes during sync; do not
+rebind historical receipts to current pins. Independent paper targets need no
+shared request/export. Existing request-backed work keeps its canonical authority
+and deduplicated credit. The layer exposes
 these targets in its own landing-page panel, with a link to Mathesis for
 original CI evidence. Use an ordinary text link for a written result that has
 no qualifying upstream written-proof badge. Preserve its mathematical type in
