@@ -119,10 +119,12 @@ discovers `migrate(root)` in versioned `.py` files; all migration decisions and
 repository changes are implemented by Rust. These bridges contain no fallback
 or book/paper policy. See [the native command and retirement contract](PIPELINE.md#native-runtime-and-caller-closure-080).
 
-Layer 0.5.0 enforces the [four-zone paper layout](LAYOUT.md). Fill removes
-examples, creates one bilingual skeleton and generates the repository front;
-check rejects debris, unknown paths, extra books and unowned record files.
-Tidy previews or archives legacy violations outside the repository.
+Layer 0.5.0 enforces the [four-zone paper layout](LAYOUT.md). An unfilled
+template keeps the two pinned upstream examples as hidden local references.
+Fill preserves them, creates one bilingual skeleton and configures the selected
+book as the sole publication. Check rejects debris, unknown paths, extra books
+and unowned record files. Tidy previews or archives legacy violations outside
+the repository.
 
 Layer 0.6.1 documents ordinary contributor-fork PRs directly to upstream `dev`,
 an optional Mathesis fork only for a named collaboration, and Mathesis request

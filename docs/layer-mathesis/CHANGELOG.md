@@ -1,6 +1,8 @@
 # Mathesis layer changelog
 
-## [0.8.5] - Unreleased
+## [0.8.5] - 2026-12-02
+
+- Restore the pinned upstream example-monograph and example-primer sources for local reference. The template and filled papers keep them hidden from publication, and standalone proof setup leaves the target registry empty.
 
 - Adopt books template v1.29.2. Recognize its locally generated theme tokens and slide backdrops during layout checks. Git-tracked output still undergoes the existing checks.
 - Allow the ignored PR binding and tool selection produced by the root Chrono Harness setup.

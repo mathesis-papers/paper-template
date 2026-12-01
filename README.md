@@ -1,6 +1,6 @@
 # Mathesis paper template
 
-One repository for one exact Mathesis paper version. This template has no selected paper and no example books.
+One repository for one exact Mathesis paper version. This template has no selected paper or public books. The pinned upstream examples remain in `books/` for local reference and are hidden from every publication command.
 
 Authors can start from the [Mathesis LaTeX manuscript template](docs/layer-mathesis/MANUSCRIPT.md) for papers and short notes. Our own short notes use it as their default reference; sections and length follow the mathematical argument.
 

@@ -6,7 +6,7 @@ layer consistency workflow. A selected paper has exactly four zones:
 | Zone | Paths | Writer |
 |---|---|---|
 | 1 · Paper record | `paper.json`, `CITATION.cff`, `paper.pdf`, `source.archive`, `manuscript/`, `formalization/nodes.json`, `LICENSES/`, `.mathesis/`, optional `versions/` | The Mathesis publisher imports frozen files. `.mathesis/generated.json` is the unchanged catalog manifest; `.mathesis/book.json` is the integration mapping. Paper-sync maintains the sole statement comparison record, either `.mathesis/REVIEW.md` or `.mathesis/review.json`. A migrated collection retains immutable version snapshots with the separate collection-history inventory described below. |
-| 2 · Content | Exactly `books/<slug>/`: `book.toml`, `zh/`, `en/`, `figures/`, `viz/`, `films/`, `slides/`, `assets/` | Author or preparing agent. The slug is `paper.json`'s work id. A shorter slug requires a nonempty `short_slug_reason` in the book mapping. Persist empty media directories with `.gitkeep`, as fill does. |
+| 2 · Content | One selected book at `books/<slug>/`: `book.toml`, `zh/`, `en/`, `figures/`, `viz/`, `films/`, `slides/`, `assets/`. The two optional upstream references may also be present. | Author or preparing agent. The slug is `paper.json`'s work id. A shorter slug requires a nonempty `short_slug_reason` in the book mapping. Persist empty media directories with `.gitkeep`, as fill does. |
 | 3 · Machinery | Upstream `template.toml` managed paths and installed layer managed paths | Template/layer maintainers, through `tbook template update`. Excluded namespaces are not permission to add local files: `docs/project/` and local skills are outside this layout. Managed files must be listed in the corresponding template manifest. |
 | 4 · Repository front | `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSE`, `PROJECT.md`, `site.toml`, `trureturing.lock.json`, `template.d/` | Publisher generates the README; maintainers configure the remaining front through the existing publisher/template interfaces. `template.d/` contains only installed layer configurations and manifests. |
 
@@ -30,11 +30,15 @@ and tracked copies still go through the layout check.
 The checker inspects tracked files **and unignored new files**, including files
 that are tracked despite an ignore rule. It rejects unknown empty directories
 too. A repository without `paper.json` has no selected catalog paper: no paper
-record or book is required, but examples and debris are still forbidden. Without
-an installed target registry, it also rejects proof-area and proof-workflow
-additions. Installing the standalone harness leaves the catalog unselected;
-`check --complete` still requires a selected paper. Its README links to this
-contract; `fill` replaces it with the selected paper's front.
+record or public book is required. The pinned upstream `example-monograph`
+and `example-primer` books remain available for local reference. List each
+present reference in `site.toml [books].hide`. The legacy `"example-*"`
+pattern also works when the selected slug does not begin with `example-`.
+Fill preserves the references, sets their exact hide entries, and publishes
+only the selected book. Without an installed target registry, check also
+rejects proof-area and proof-workflow additions. Installing the standalone
+harness leaves the catalog unselected and its target registry empty.
+`check --complete` requires a selected paper.
 
 ## Ownership and generated front
 
@@ -98,11 +102,9 @@ The proof harness allows up to 32 MiB for `lean/targets.json`.
 Paper repositories upgrade with **`tbook template update`**, never by git-merging
 the template. Upstream `docs/UPGRADING.md` §1 and `TemplateConfig.protects` /
 `plan_update` in `tools/tbook/template.py` exclude repository-owned `books/`
-from synchronization. Consequently deleting upstream example books is safe:
-future template/layer updates cannot restore them. The hide-examples advice
-in upstream §6 addresses git merges, which bring every template file across;
-that mechanism is not used for Mathesis papers. Tests exercise a real local
-template update to ensure an absent example remains absent.
+from synchronization. The restored example directories therefore remain the
+pinned local fixtures while template and layer machinery updates proceed.
+Updates also preserve the layout of existing papers without the references.
 
 The 0.5.0 migration previews `mathesis tidy --dry-run` and refreshes the front;
 it does not silently remove repository-owned work during a template update.
@@ -110,8 +112,9 @@ Run `mathesis tidy --apply` once to move violations into a newly created archive
 **outside** the repository (or choose an external `--archive`). Dry-run writes
 nothing. Both modes show the same plan. Tidy preserves the selected book and
 all paper-record files, even when they violate a rule, and reports the repairs
-their owners must make. Upstream `books/example-*` are the explicit migration
-exception: they move to the external archive. Other extra books remain protected.
+their owners must make. Tidy preserves the two upstream references and reports
+layout violations for owner repair. Other extra books remain protected except
+for legacy `example-*` directories, which tidy moves to the external archive.
 Tidy also preserves the paper's proof area and workflows and the machinery
 listed in template manifests. It never renames a
 book, changes hashes, rewrites claims or creates a review. Before archiving
@@ -132,6 +135,7 @@ The checker reads this JSON block; do not duplicate these lists in code.
   "catalog_front": ["README.md", "CHANGELOG.md", "CONTRIBUTING.md"],
   "front": ["README.md", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE", "PROJECT.md", "site.toml", "trureturing.lock.json", "template.d"],
   "content": ["book.toml", "zh", "en", "figures", "viz", "films", "slides", "assets"],
+  "reference_books": ["example-monograph", "example-primer"],
   "empty_media": ["figures", "viz", "films", "slides", "assets"],
   "forbidden_directories": ["docs/project", "validation", "evidence", "artifacts", "logs", "handoffs", "run-records", "__pycache__"],
   "forbidden_filenames": ["*.log", "*.jsonl", "*.pyc", "*.tmp", "*.bak", "*.template-new", "*handoff*", "validation-*", "validation_*", "validation.*", "evidence-*", "evidence_*", "evidence.*", "run-record*", "run_record*", "one-off*", "one_off*", "prepare-*.py", "audit-*.py"],

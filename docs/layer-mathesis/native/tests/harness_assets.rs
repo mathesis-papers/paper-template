@@ -291,6 +291,12 @@ fn template_fixture() -> tempfile::TempDir {
             fs::copy(original, destination).unwrap();
         }
     }
+    for slug in strings(&layer().rules().unwrap()["reference_books"]).unwrap() {
+        let reference = source.join("books").join(&slug);
+        if reference.is_dir() {
+            support::copy_tree(&reference, &root.path().join("books").join(slug));
+        }
+    }
     root
 }
 
@@ -381,7 +387,7 @@ fn real_core_setup_from_pristine_template_owns_standalone_layout_and_preserves_i
         for (name, bytes) in &original {
             assert_eq!(&fs::read(root.join(name)).unwrap(), bytes, "{name:?}");
         }
-        for name in ["paper.json", ".mathesis", "books"] {
+        for name in ["paper.json", ".mathesis"] {
             assert!(!root.join(name).exists(), "setup must not invent {name}");
         }
         // Layout ownership does not create catalog/release readiness.
@@ -424,7 +430,7 @@ fn real_core_setup_from_pristine_template_owns_standalone_layout_and_preserves_i
         );
         write(&root.join("books/unselected/book.toml"), "fixture\n").unwrap();
         assert!(!check().status.success());
-        fs::remove_dir_all(root.join("books")).unwrap();
+        fs::remove_dir_all(root.join("books/unselected")).unwrap();
         // Environment/workflow files alone cannot instantiate the proof layout.
         let registry_bytes = fs::read(&registry_path).unwrap();
         fs::remove_file(&registry_path).unwrap();
