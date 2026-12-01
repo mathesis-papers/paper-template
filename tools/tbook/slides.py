@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import academic, config, evidence, lean, paths
+from . import academic, config, evidence, lean, paths, releases
 from .model import OPEN, Issue
 
 PRIMARY_FILE = "slides.md"  # the edition of the book's first language
@@ -465,7 +465,7 @@ def split_slides(text: str) -> list[Slide]:
     not blank, it opens a frontmatter block closed by the next ``---`` line. Fenced code and HTML
     comments are skipped.
     """
-    lines = re.split(r"\r?\n", text)
+    lines = re.split(r"\r?\n", text.removeprefix("\ufeff"))
     slides: list[Slide] = []
     start = 0
     in_comment = False
@@ -491,8 +491,8 @@ def split_slides(text: str) -> list[Slide]:
                 i += 1
                 while i < len(lines) and lines[i].rstrip(_JS_SPACE_CHARS) != "---":
                     i += 1
-        elif line.lstrip(_JS_SPACE_CHARS).startswith("```"):
-            level = re.match(rf"[{_JS_SPACE}]*`+", line).group(0)
+        elif fence := re.match(rf"(?:[{_JS_SPACE}]*`{{3,}}| {{0,3}}~{{3,}})", line):
+            level = fence.group(0)
             j = i + 1
             while j < len(lines) and not lines[j].startswith(level):
                 j += 1
@@ -1367,7 +1367,7 @@ def citations(content: str) -> tuple[list[Citation], list[str]]:
         group = False  # a v-on object began a new group of props since: its first gid source wins
         for a in _ATTR_RE.finditer(m.group(2)):
             name = a.group(1)
-            policy_prop = re.fullmatch(r"(?:(?::|v-bind:|v-model:))?(status|kind|cite|doi|source|request)(?:\..*)?", name)
+            policy_prop = re.fullmatch(r"(?:(?::|v-bind:|v-model:))?(status|kind|cite|doi|source|repository|request)(?:\..*)?", name)
             if policy_prop and (name != policy_prop[1] or name in attrs):
                 problems.append(f'<{m.group(1)} {name}=…>: verification metadata must use one literal attribute per prop')
             attrs[name] = next((v for v in a.group(2, 3, 4) if v is not None), True)
@@ -1596,7 +1596,7 @@ def check(book: config.Book) -> list[Issue]:
                                          f"unlike {paths.rel(main.path)}")
                 def citation_key(c):
                     base = c.gid or f"({c.attrs.get('status')})"
-                    return base + (json.dumps([c.attrs.get(k) for k in ("cite", "doi", "source", "request")], ensure_ascii=False)
+                    return base + (json.dumps([c.attrs.get(k) for k in ("cite", "doi", "source", "repository", "request")], ensure_ascii=False)
                                    if c.attrs.get("status") == "written-proof" else "")
                 ga = [citation_key(c) for c in cites[main.lang][i - 1]]
                 gb = [citation_key(c) for c in cites[ed.lang][i - 1]]
@@ -1616,8 +1616,16 @@ def _check_citation(c: Citation, ed: DeckEdition, s: Slide, lock: lean.Lock | No
     if status == "written-proof":
         if c.tag != "TheoremCard" or not c.attrs.get("cite"):
             err(ed.path, s.line, 'written-proof needs a TheoremCard with cite="<book-result-id>" and its associated book proof')
-        if not evidence.doi_url(c.attrs.get("doi")):
-            err(ed.path, s.line, 'written-proof requires a bare doi="10.<registrant>/<suffix>"')
+        doi = c.attrs.get("doi") or ""
+        repository = c.attrs.get("repository") or ""
+        if "doi" in c.attrs and not doi:
+            err(ed.path, s.line, 'omit doi="" when the source has no DOI; use repository="https://…"')
+        if doi and not evidence.doi_url(doi):
+            err(ed.path, s.line, 'written-proof doi must be a bare 10.<registrant>/<suffix> identifier')
+        if not doi and not evidence.repository_url(repository):
+            err(ed.path, s.line, 'written-proof without a DOI requires repository="https://…"')
+        if repository and not evidence.repository_url(repository):
+            err(ed.path, s.line, 'written-proof repository must be an absolute HTTPS source repository URL')
         if not evidence.source_location(c.attrs.get("source")) or evidence.request_number(c.attrs.get("request")) is None:
             err(ed.path, s.line, 'written-proof requires source and a trureturing-requests issue URL')
     if status not in (None, "open", "argued", "written-proof"):
@@ -1627,7 +1635,7 @@ def _check_citation(c: Citation, ed: DeckEdition, s: Slide, lock: lean.Lock | No
             err(ed.path, s.line, f'<{c.tag}> needs gid="<GID>" (a frozen Lean declaration) or status="open|argued|written-proof"')
         return
     try:
-        lean.parse_gid(c.gid)
+        lean.parse_gid(c.gid, mode=lock.mode if lock else config.site_mode())
     except lean.LeanError as exc:
         err(ed.path, s.line, str(exc))
         return
@@ -1658,8 +1666,8 @@ def _check_cite(c: Citation, ed: DeckEdition, s: Slide, model, err) -> None:
     if (c.attrs.get("status") == "written-proof") != (env.status == "written-proof"):
         err(ed.path, s.line, f'<TheoremCard cite="{cite}">: written-proof status must agree with the book')
     if env.status == "written-proof":
-        for key in ("doi", "source", "request"):
-            if c.attrs.get(key) != env.attrs.get(key):
+        for key in ("doi", "source", "repository", "request"):
+            if (c.attrs.get(key) or "") != (env.attrs.get(key) or ""):
                 err(ed.path, s.line, f'<TheoremCard cite="{cite}">: {key} must agree with the book')
     is_open = c.attrs.get("status") == "open"
     if is_open != (env.kind in OPEN):
@@ -1752,10 +1760,11 @@ def render_embed(env, ctx, inner: str, doc) -> str:
             parts += ["", inner, ""]
         parts += [
             f'<div class="tr-media-links"><a href="{esc(href)}">{esc(t(lang, "present"))} ↗</a>'
-            f'<a href="{esc(pdf)}" download>{esc(t(lang, "pdf"))}</a></div>',
+            + (f'<a href="{esc(pdf)}" download>{esc(t(lang, "pdf"))}</a>' if not ctx.site.pdf_release_only else "")
+            + "</div>",
             "</aside>",
         ]
-        if academic.is_academic(book.slides_dir / src):
+        if not ctx.site.pdf_release_only and academic.is_academic(book.slides_dir / src):
             notes = pdf[:-4] + "-notes.pdf"
             parts.insert(-1, f'<p><a href="{esc(notes)}" download>{esc(t(lang, "notes_pdf"))}</a></p>')
         return "\n".join(parts)
@@ -1825,14 +1834,18 @@ def _build(site: config.Site, book: config.Book, out_dir: Path) -> None:
     (out_dir / MANIFEST).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _build_slidev(site, book, out_dir):
+def _build_slidev(site, book, out_dir, *, decks=()):
     cmd = [_node(), str(paths.TOOLS / "node" / "slides-build.mjs"), "--book", book.slug,
            "--out", str(Path(out_dir).resolve()), "--base", base_path(site)]
-    if os.environ.get("TBOOK_SLIDES_NO_PDF") == "1":
+    for deck in decks:
+        cmd.extend(("--deck", deck))
+    if os.environ.get("TBOOK_SLIDES_NO_PDF") == "1" or not site.build_release_pdfs:
         cmd.append("--no-pdf")
     if os.environ.get("TBOOK_SLIDES_NO_CHECK") == "1":
         cmd.append("--no-check")
     env = dict(os.environ, TBOOK_ROOT=str(paths.ROOT))
+    if site.pdf_release_only:
+        env["TBOOK_SLIDES_RELEASE_ONLY"] = "1"
     if site.base_url:
         env.setdefault("TBOOK_BASE_URL", site.base_url)
     r = subprocess.run(cmd, cwd=paths.ROOT, env=env)
@@ -1848,7 +1861,8 @@ def read_manifest(out_dir: Path) -> dict[str, Any] | None:
     return data if data.get("schema") == MANIFEST_SCHEMA else None
 
 
-def _stale(book: config.Book, out_dir: Path, manifest: dict[str, Any] | None, base: str) -> str:
+def _stale(book: config.Book, out_dir: Path, manifest: dict[str, Any] | None, base: str,
+           *, require_pdf: bool = True) -> str:
     """Why the build in ``out_dir`` cannot be published as it is ('' when it can). Each edition is built for
     its path on the site (its links and language switcher say so): the site's base path, ``<deck>/`` for the
     book's first language and ``<deck>/<lang>/`` for the others, and the deck's languages."""
@@ -1867,7 +1881,7 @@ def _stale(book: config.Book, out_dir: Path, manifest: dict[str, Any] | None, ba
             if info.get("site_path") != want:
                 return (f"{deck} ({lang}) was built for {info.get('site_path')!r}, the site uses {want!r} "
                         f"({book.languages[0]} is the book's first language)")
-            if academic.is_academic(book.slides_dir / deck):
+            if require_pdf and academic.is_academic(book.slides_dir / deck):
                 for key in ("pdf", "notes_pdf"):
                     if not info.get(key) or not (out_dir / info[key]).is_file():
                         return f"academic deck {deck} ({lang}) is missing its {key}"
@@ -1896,7 +1910,7 @@ def publish(site: config.Site, book: config.Book, site_dir: Path, *, build_missi
     if build_missing:
         build(site, book, out)
     manifest = read_manifest(out)
-    why = _stale(book, out, manifest, base)
+    why = _stale(book, out, manifest, base, require_pdf=not site.pdf_release_only)
     if why:
         if not build_missing:
             raise RuntimeError(f"slides of {book.slug}: {why}; run ./tbook build slides --book {book.slug}")
@@ -1912,15 +1926,17 @@ def publish(site: config.Site, book: config.Book, site_dir: Path, *, build_missi
         for lang in [lang for lang in book.languages if lang in deck_langs(book, deck)]:
             info = built[lang]
             shutil.copytree(out / info["dir"], site_dir / info["site_path"], dirs_exist_ok=True)
-            if info.get("pdf") and (out / info["pdf"]).is_file():
+            if not site.pdf_release_only and info.get("pdf") and (out / info["pdf"]).is_file():
                 shutil.copy2(out / info["pdf"], site_dir / deck / pdf_name(book, deck, lang))
-            if info.get("notes_pdf") and (out / info["notes_pdf"]).is_file():
+            if not site.pdf_release_only and info.get("notes_pdf") and (out / info["notes_pdf"]).is_file():
                 shutil.copy2(out / info["notes_pdf"], site_dir / deck / (pdf_name(book, deck, lang)[:-4] + "-notes.pdf"))
     published = items(book)
     for it in published:
         it["built_pdf"] = {lang: (site_dir / it["id"] / it["pdf_name"][lang]).is_file() for lang in it["languages"]}
-    (site_dir / "index.html").write_text(index_html(site, book, published), encoding="utf-8")
-    _drop_unpublished_pdf_links(book, site_dir.parent, published)
+    release_pdfs = releases.pdf_assets(site.repo) if site.pdf_release_only else None
+    (site_dir / "index.html").write_text(index_html(site, book, published, release_pdfs), encoding="utf-8")
+    if not site.pdf_release_only:
+        _drop_unpublished_pdf_links(book, site_dir.parent, published)
     return published
 
 
@@ -1942,7 +1958,8 @@ def _drop_unpublished_pdf_links(book: config.Book, book_site: Path, decks: list[
                 page.write_text(new, encoding="utf-8")
 
 
-def index_html(site: config.Site, book: config.Book, decks: list[dict[str, Any]]) -> str:
+def index_html(site: config.Site, book: config.Book, decks: list[dict[str, Any]],
+               release_pdfs: dict[str, releases.PdfAsset] | None = None) -> str:
     """The bilingual slides index of a book (``_site/<slug>/slides/index.html``); Chinese by default."""
     langs = list(book.languages)
     primary = langs[0]
@@ -1965,10 +1982,17 @@ def index_html(site: config.Site, book: config.Book, decks: list[dict[str, Any]]
         rows = []
         for lang in d["languages"]:
             links = [f'<a href="{esc(site_path(book, d["id"], lang))}">{esc(t(lang, "present"))} ↗</a>']
-            if d.get("built_pdf", {}).get(lang, True):
-                links.append(f'<a href="{esc(d["id"])}/{esc(d["pdf_name"][lang])}" download>{esc(t(lang, "pdf"))}</a>')
-            if lang in d.get("notes_pdf", {}):
-                links.append(f'<a href="{esc(d["id"])}/{esc(d["pdf_name"][lang][:-4])}-notes.pdf" download>{esc(t(lang, "notes_pdf"))}</a>')
+            for kind in ("pdf", "notes_pdf"):
+                path = d.get(kind, {}).get(lang)
+                if not path:
+                    continue
+                if site.pdf_release_only:
+                    asset = (release_pdfs or {}).get(Path(path).name)
+                    if asset:
+                        links.append(f'<a href="{esc(asset.url)}">{esc(t(lang, kind))}</a>')
+                elif kind == "notes_pdf" or d.get("built_pdf", {}).get(lang, True):
+                    href = f"{d['id']}/{Path(path).name}"
+                    links.append(f'<a href="{esc(href)}" download>{esc(t(lang, kind))}</a>')
             rows.append(f'<p class="links" lang="{esc(config.bcp47(lang))}"><span class="ln">'
                         f'{esc(config.s(lang, "meta.name") or lang)}</span><span class="lk">{"".join(links)}</span></p>')
         blurb = pair(lambda lang, d=d: d["blurb"].get(lang) or d["info"].get(lang) or "")
@@ -1981,7 +2005,7 @@ def index_html(site: config.Site, book: config.Book, decks: list[dict[str, Any]]
             f'  <p class="blurb">{blurb}</p>\n  ' + "\n  ".join(rows) + "\n</article>"
         )
     body = "\n".join(cards) or f"<p>{pair(lambda lang: t(lang, 'none'))}</p>"
-    toggle = "".join(f'<button type="button" data-set-lang="{esc(lang)}">{esc(config.s(lang, "meta.short") or lang.upper())}</button>'
+    toggle = "".join(f'<button type="button" data-lang-set="{esc(lang)}">{esc(config.s(lang, "meta.short") or lang.upper())}</button>'
                      for lang in langs) if len(langs) > 1 else ""
     hide = "\n".join(f':root[data-lang="{lang}"] [class^="l-"]:not(.l-{lang}) {{ display: none; }}' for lang in langs)
     hide_default = f':root:not([data-lang]) [class^="l-"]:not(.l-{primary}) {{ display: none; }}'
@@ -2064,18 +2088,35 @@ footer p {{ margin: 4px 0; }}
 <script>
 (function () {{
   var langs = {json.dumps(langs)}, root = document.documentElement, key = "tr-lang";
-  function set(lang, save) {{
-    if (langs.indexOf(lang) < 0) return;
+  function apply(lang) {{
     root.setAttribute("data-lang", lang);
     root.lang = {json.dumps({lang: config.bcp47(lang) for lang in langs}, ensure_ascii=False)}[lang];
-    document.querySelectorAll("[data-set-lang]").forEach(function (b) {{ b.setAttribute("aria-pressed", String(b.getAttribute("data-set-lang") === lang)); }});
-    if (save) {{ try {{ localStorage.setItem(key, lang); }} catch (e) {{}} }}
+    document.querySelectorAll("[data-lang-set]").forEach(function (b) {{ b.setAttribute("aria-pressed", String(b.getAttribute("data-lang-set") === lang)); }});
+  }}
+  function remember(lang) {{
+    try {{ localStorage.setItem(key, lang); }} catch (e) {{}}
+  }}
+  function share(lang) {{
+    try {{
+      var url = new URL(location.href);
+      if (url.searchParams.get("lang") === lang) return;
+      url.searchParams.set("lang", lang);
+      history.replaceState(history.state, "", url);
+    }} catch (e) {{}}
   }}
   var q = new URLSearchParams(location.search).get("lang"), stored = null;
   try {{ stored = localStorage.getItem(key); }} catch (e) {{}}
-  set(q || stored || langs[0], !!q);
-  document.querySelectorAll("[data-set-lang]").forEach(function (b) {{
-    b.addEventListener("click", function () {{ set(b.getAttribute("data-set-lang"), true); }});
+  if (langs.includes(q) && langs.length > 1) remember(q);
+  var lang = langs.includes(q) ? q : langs.includes(stored) ? stored : langs[0];
+  if (langs.length > 1) share(lang);
+  apply(lang);
+  document.querySelectorAll("[data-lang-set]").forEach(function (b) {{
+    b.addEventListener("click", function () {{
+      var next = b.getAttribute("data-lang-set");
+      remember(next);
+      share(next);
+      apply(next);
+    }});
   }});
 }})();
 </script>

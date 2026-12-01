@@ -113,13 +113,14 @@ a.logo:hover { color: var(--tr-ink); }
 .pill.warn strong { color: var(--tr-warn); }
 a.pill:hover { border-color: var(--tr-cyan); color: var(--tr-cyan); }
 .langs { display: inline-flex; border: 1px solid var(--hot); }
-.langs button {
+.langs a {
   background: transparent; border: 0; color: var(--tr-dim); cursor: pointer; min-width: 36px;
   font-family: var(--tr-font-data); font-size: 11.5px; font-weight: 600; letter-spacing: 0.06em; padding: 4px 10px;
+  text-align: center; text-decoration: none;
 }
-.langs button + button { border-left: 1px solid var(--hot); }
-.langs button:hover { color: var(--tr-cyan); }
-.langs button[aria-pressed="true"] { background: var(--tr-cyan); color: var(--tr-on-accent); }
+.langs a + a { border-left: 1px solid var(--hot); }
+.langs a:hover { color: var(--tr-cyan); }
+.langs a[aria-current="page"] { background: var(--tr-cyan); color: var(--tr-on-accent); }
 
 /* ---------- panels ---------- */
 .panel {
@@ -253,6 +254,15 @@ a.pill:hover { border-color: var(--tr-cyan); color: var(--tr-cyan); }
 .stat.ok dd { color: var(--tr-ok); text-shadow: var(--tr-fx-glow-ok); }
 .stat.warn { border-left-color: var(--tr-warn); }
 .stat.warn dd { color: var(--tr-warn); }
+.stat > .stat-breakdown {
+  order: -1; margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--edge); text-shadow: none;
+}
+.stat-breakdown dl { display: grid; gap: 3px; margin: 0; }
+.stat-breakdown dl > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.stat-breakdown dt { display: block; white-space: normal; }
+.stat.ok .stat-breakdown dd { font-size: 12px; color: var(--tr-ink); text-shadow: none; }
+.stat.ok .stat-breakdown .free dd { color: var(--tr-axiom-free); }
+.stat.ok .stat-breakdown .depends dd { color: var(--tr-ok); }
 
 /* editions: one row per language edition; the row in the interface language is the current selection (amber) */
 .eds { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -348,6 +358,8 @@ details.more-items > summary { cursor: pointer; color: var(--tr-cyan); font-fami
 /* media: visualizations, films and slides share a row; a section with many items spans it */
 .media { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 18px; align-items: start; }
 .media > .wide { grid-column: 1 / -1; }
+.sec .film-group-title { margin: 0; }
+.sec .mgrid + .film-group-title { margin-top: 12px; }
 .mgrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .wide .mgrid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
 .sec-head a.aside { color: var(--tr-dim); text-decoration: none; border-bottom: 1px dotted var(--hot); }
@@ -370,9 +382,9 @@ details.more-items > summary { cursor: pointer; color: var(--tr-cyan); font-fami
 }
 .mcard:hover .thumb img, .mcard:focus-within .thumb img { transform: scale(1.03); filter: saturate(1.2) brightness(1.06); }
 .mcard .body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
-.mcard h3 { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.35; font-family: var(--tr-font-body); letter-spacing: 0; }
-.mcard h3 a { color: var(--tr-ink); text-decoration: none; }
-.mcard h3 a:hover { color: var(--tr-cyan); }
+.mcard :is(h3, h4) { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.35; font-family: var(--tr-font-body); letter-spacing: 0; }
+.mcard :is(h3, h4) a { color: var(--tr-ink); text-decoration: none; }
+.mcard :is(h3, h4) a:hover { color: var(--tr-cyan); }
 .mcard .sum {
   margin: 0; color: var(--tr-dim); font-size: 13px;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden;
@@ -442,6 +454,7 @@ details.more-items > summary { cursor: pointer; color: var(--tr-cyan); font-fami
   .book .cover-link img, .book .cover-link .cover-css { width: min(58%, 220px); height: auto; border: 1px solid var(--hot); }
   .stat { flex: 1 1 calc(33% - 8px); min-width: 0; padding-inline: 8px 6px; }
   .stat dt { white-space: normal; flex-direction: column; align-items: flex-start; gap: 2px; }
+  .stat:has(> .stat-breakdown) { flex-basis: 100%; }
   .book .body { padding: 14px 14px 16px; }
   .book-hero { grid-template-columns: minmax(0, 1fr); }
   .book-hero .cover { border-right: 0; border-bottom: 1px solid var(--edge); padding: 20px 0; }

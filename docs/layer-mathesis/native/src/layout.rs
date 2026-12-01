@@ -165,14 +165,16 @@ pub fn tree_entries(root: &Path, rules: &Value) -> Result<Vec<(PathBuf, String)>
             }
             continue;
         }
-        let local = contains(
-            rules,
-            "local_only",
-            entry.file_name().to_str().unwrap_or(""),
-        ) || matches(
-            r"^books/[a-z0-9]+(?:-[a-z0-9]+)*/films/\d{3}-[a-z0-9]+(?:-[a-z0-9]+)*/out$",
-            &name,
-        );
+        let local = contains(rules, "local_only", &name)
+            || contains(
+                rules,
+                "local_only",
+                entry.file_name().to_str().unwrap_or(""),
+            )
+            || matches(
+                r"^books/[a-z0-9]+(?:-[a-z0-9]+)*/films/\d{3}-[a-z0-9]+(?:-[a-z0-9]+)*/out$",
+                &name,
+            );
         let has_tracked = tracked
             .iter()
             .any(|n| n == &name || n.starts_with(&(name.clone() + "/")));

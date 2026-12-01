@@ -17,10 +17,10 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import config, evidence, lean, mdscan, paths, render, viz
+from . import config, evidence, lean, mdscan, pandoc, paths, render, viz
 from .model import (DEFINITION, FORMAL, MEDIA, NUMBERED, OPEN, PROOF, WRITTEN_PROOF, EditionModel, Issue, load_book_models, kind_of,
                     media_cited_gids)
-from .summary import Chapter, Summary, chapter_prefix
+from .summary import Chapter, Summary, chapter_prefix, numbered_depth_message
 
 
 def _err(issues: list[Issue], path: Path | None, line: int, msg: str) -> None:
@@ -41,7 +41,7 @@ def _check_ref(model: EditionModel, issues: list[Issue], path: Path, line: int, 
              "numbered environments (theorem, definition, example …)")
 
 
-def check_env_policy(model: EditionModel, issues: list[Issue]) -> None:
+def check_env_policy(model: EditionModel, issues: list[Issue], *, mode: str = "frozen-state") -> None:
     for ch in model.chapters:
         for env in ch.envs + ch.media:
             where = (ch.path, env.line)
@@ -53,8 +53,16 @@ def check_env_policy(model: EditionModel, issues: list[Issue]) -> None:
             if "status" in env.attrs.kv and status != WRITTEN_PROOF:
                 _err(issues, *where, f'unknown result status {status!r}; use status="written-proof" or omit status')
             if status == WRITTEN_PROOF:
-                if not evidence.doi_url(env.attrs.get("doi")):
-                    _err(issues, *where, 'a written-proof result requires doi="10.<registrant>/<suffix>" citing its source proof (a bare DOI, not a URL)')
+                doi = env.attrs.get("doi")
+                repository = env.attrs.get("repository")
+                if "doi" in env.attrs.kv and not doi:
+                    _err(issues, *where, 'omit doi="" when the source has no DOI; use repository="https://…"')
+                if doi and not evidence.doi_url(doi):
+                    _err(issues, *where, 'doi="…" must be one bare DOI (10.<registrant>/<suffix>), not a URL or malformed identifier')
+                if not evidence.doi_url(doi) and not evidence.repository_url(repository):
+                    _err(issues, *where, 'a written-proof result requires either doi="10.<registrant>/<suffix>" or repository="https://…" for a source with no DOI')
+                if repository and not evidence.repository_url(repository):
+                    _err(issues, *where, 'repository="…" must be an absolute HTTPS source repository URL')
                 if not evidence.source_location(env.attrs.get("source")):
                     _err(issues, *where, 'a written-proof result requires source="<original theorem number or section/page>"')
                 if evidence.request_number(env.attrs.get("request")) is None:
@@ -80,7 +88,7 @@ def check_env_policy(model: EditionModel, issues: list[Issue]) -> None:
                 _err(issues, *where, f"{env.kind} #{env.id}: open items must not cite Lean; if it is proved, make it a theorem")
             for gid in env.lean:
                 try:
-                    lean.parse_gid(gid)
+                    lean.parse_gid(gid, mode=mode)
                 except lean.LeanError as exc:
                     _err(issues, *where, str(exc))
             if env.kind in MEDIA:
@@ -90,9 +98,11 @@ def check_env_policy(model: EditionModel, issues: list[Issue]) -> None:
                 try:
                     mod = importlib.import_module(f"tbook.{env.kind}")
                     problem = mod.check_ref(model.edition.book, env.attrs.get("src"))
+                    if not problem and (validate_options := getattr(mod, "check_options", None)):
+                        problem = validate_options(env.attrs)
                     if not problem and env.kind == "viz" and "preset" in env.attrs.kv:
                         # a cited experiment card: it must exist, and so must its still for this edition
-                        problem = mod.check_preset(model.edition.book, env.attrs.get("src"), env.attrs.get("preset"), model.lang)
+                        problem = mod.check_preset(model.edition.book, env.attrs.get("src"), env.attrs.get("preset"))
                 except Exception as exc:  # noqa: BLE001 - surface any media checker failure
                     problem = f"cannot check {env.kind} src: {exc}"
                 if problem:
@@ -109,7 +119,7 @@ def check_env_policy(model: EditionModel, issues: list[Issue]) -> None:
             _check_ref(model, issues, ch.path, line, ref)
         for line, gid in ch.lean_links:
             try:
-                lean.parse_gid(gid)
+                lean.parse_gid(gid, mode=mode)
             except lean.LeanError as exc:
                 _err(issues, ch.path, line, str(exc))
 
@@ -123,6 +133,50 @@ def check_orphans(model: EditionModel, issues: list[Issue]) -> None:
         if md.name == "SUMMARY.md" or md.resolve() in listed:
             continue
         _warn(issues, md, 0, "not listed in SUMMARY.md (it will not be published)")
+
+
+def _chapter_headings(text: str) -> list[pandoc.Heading]:
+    normalized = pandoc.normalize_setext(text)
+    formula = pandoc._in_formula(normalized.split("\n"))
+    return [h for h in pandoc.find_headings(normalized) if not formula[h.index]]
+
+
+def check_headings(model: EditionModel, issues: list[Issue]) -> None:
+    """Report titles and levels that make the page and its navigation disagree.
+
+    Numbering and punctuation are an editorial choice; this checks the same title
+    within one edition, without imposing a language or numbering style on books.
+    """
+    def title(text: str) -> str:
+        return " ".join(mdscan.unescape_markdown(re.sub(r"<!--.*?-->", "", text, flags=re.S)).split())
+
+    for doc in model.chapters:
+        heads = _chapter_headings(doc.text)
+        tops = [h for h in heads if h.level == 1]
+        if len(tops) != 1:
+            _warn(issues, doc.path, 0,
+                  f"chapter has {len(tops)} level-1 headings; use one page title matching SUMMARY.md")
+        elif title(tops[0].text) != title(doc.chapter.title):
+            _warn(issues, doc.path, tops[0].index + 1,
+                  "page title differs from SUMMARY.md; keep the level-1 heading and navigation title aligned")
+        previous = 1
+        for h in heads:
+            if h.level > previous + 1:
+                _warn(issues, doc.path, h.index + 1,
+                      f"heading jumps from level {previous} to {h.level}; use consecutive heading levels")
+            previous = h.level
+
+
+def check_heading_parity(book: config.Book, models: dict[str, EditionModel], issues: list[Issue]) -> None:
+    primary = models[book.languages[0]]
+    levels = {doc.chapter.path: [h.level for h in _chapter_headings(doc.text)] for doc in primary.chapters}
+    for lang in book.languages[1:]:
+        for doc in models[lang].chapters:
+            expected = levels.get(doc.chapter.path)
+            actual = [h.level for h in _chapter_headings(doc.text)]
+            if expected is not None and actual != expected:
+                _warn(issues, doc.path, 0,
+                      f"heading levels differ from the {book.languages[0]} edition; align section order and depth")
 
 
 def check_links(model: EditionModel, site: config.Site, issues: list[Issue]) -> None:
@@ -362,10 +416,12 @@ def _env_signature(model: EditionModel) -> list:
     sig = []
     for ch in model.chapters:
         items = [(e.kind, e.id, tuple(e.lean), e.attrs.get("status"), e.attrs.get("proof"),
-                  e.attrs.get("doi"), e.attrs.get("source"), e.attrs.get("request"))
+                  e.attrs.get("doi"), e.attrs.get("source"), e.attrs.get("repository"), e.attrs.get("request"))
                  for e in ch.envs if e.kind in NUMBERED + PROOF]
         # a cited card (viz preset=…) is part of the citation: every edition cites the same card at the same place
-        items += [(e.kind, e.attrs.get("src"), (e.attrs.get("preset"),) if e.attrs.get("preset") else ()) for e in ch.media]
+        items += [(e.kind, e.attrs.get("src"),
+                   tuple(e.attrs.get(k) for k in ("display", "format", "group")) if e.kind == "stats"
+                   else (e.attrs.get("preset"),) if e.attrs.get("preset") else ()) for e in ch.media]
         sig.append((ch.chapter.path or "", items))
     return sig
 
@@ -379,6 +435,8 @@ def _placement(summary: Summary, ch: Chapter) -> tuple[str, tuple[int, ...], int
 def _describe(summary: Summary, ch: Chapter) -> str:
     section, number, depth, prefix = _placement(summary, ch)
     nested = f", nested at depth {depth}" if depth else ""
+    if section == "numbered" and not number:
+        return f"an explicitly unnumbered chapter{nested} (theorems {prefix}.n)"
     if section == "numbered":
         return f"numbered chapter {'.'.join(map(str, number))}{nested} (theorems {prefix}.n)"
     if section == "prefix":
@@ -459,10 +517,15 @@ def check_lean(models_by_book: dict[str, dict[str, EditionModel]], lock: lean.Lo
     ``cited_elsewhere`` holds GIDs cited by books outside ``models_by_book`` (``check --book``), so
     their lock entries do not count as unused; ``None`` (unknown) skips the unused-entry warning.
     """
+    mode = site.trureturing_mode
+    if lock and (lock.mode, lock.source_root) != (mode, site.trureturing_source_root):
+        _err(issues, paths.LOCK_FILE, 0,
+             "lock mode and source_root must match site.toml [trureturing]; run ./tbook pin")
+        return
     cited: dict[str, list[tuple[Path, int, bool]]] = {}
     for path, line, gid in extra_cited or []:
         try:
-            lean.parse_gid(gid)
+            lean.parse_gid(gid, mode=mode)
         except lean.LeanError:
             continue  # reported by the media module's own check
         cited.setdefault(gid, []).append((path, line, False))
@@ -470,7 +533,7 @@ def check_lean(models_by_book: dict[str, dict[str, EditionModel]], lock: lean.Lo
         for model in models.values():
             for path, line, gid, env in model.cited_gids():
                 try:
-                    lean.parse_gid(gid)
+                    lean.parse_gid(gid, mode=mode)
                 except lean.LeanError:
                     continue  # reported by the policy check
                 cited.setdefault(gid, []).append((path, line, bool(env and env.kind in FORMAL)))
@@ -487,7 +550,7 @@ def check_lean(models_by_book: dict[str, dict[str, EditionModel]], lock: lean.Lo
         _err(issues, paths.LOCK_FILE, 0,
              f"lock was pinned against branch {lock.branch!r} but site.toml uses {branch!r}; run ./tbook pin "
              f"(or ./tbook pin --refresh to keep commit {lock.commit[:12]} if it is on {branch!r})")
-    ledger = lean.Ledger(lock.repo, offline=offline)
+    ledger = lean.Ledger(lock.repo, offline=offline, mode=lock.mode, source_root=lock.source_root)
     problem = lean.branch_problem(branch, lock.commit)
     anc = lean.Ancestry(None, "") if problem else ledger.branch_contains(lock.commit, branch)
     where = f"branch {branch!r} of {lock.repo}"
@@ -511,7 +574,11 @@ def check_lean(models_by_book: dict[str, dict[str, EditionModel]], lock: lean.Lo
             f"could not verify that pinned commit {lock.commit[:12]} is on {where}: {anc.detail}")
     for gid, uses in sorted(cited.items()):
         path, line, _ = uses[0]
-        res = lock.get(gid)
+        try:
+            res = lock.get(gid)
+        except lean.LeanError as exc:
+            _err(issues, paths.LOCK_FILE, 0, str(exc))
+            continue
         if res is None:
             _err(issues, path, line, f"{gid} is not in trureturing.lock.json; run ./tbook pin --refresh")
             continue
@@ -528,10 +595,10 @@ def check_lean(models_by_book: dict[str, dict[str, EditionModel]], lock: lean.Lo
             else:
                 _err(issues, path, line, str(exc))
             continue
-        for fld in ("name", "kind", "module", "statement_id"):
+        for fld in ("name", "kind", "module", "statement_id", "axioms"):
             if getattr(live, fld) != getattr(res, fld):
                 _err(issues, paths.LOCK_FILE, 0,
-                     f"{gid}: lock says {fld}={getattr(res, fld)!r} but trureturing@{lock.commit[:12]} says "
+                     f"{gid}: lock says {fld}={getattr(res, fld)!r} but {lock.repo_name}@{lock.commit[:12]} says "
                      f"{getattr(live, fld)!r}; run ./tbook pin --refresh")
                 break
     if cited_elsewhere is None:
@@ -580,6 +647,8 @@ def check_theme(issues: list[Issue]) -> None:
 
 
 def run(books: list[config.Book], *, offline: bool = False) -> list[Issue]:
+    from . import theme
+    theme.write()
     site = config.load_site()
     issues: list[Issue] = []
     for lang in site.languages:
@@ -589,24 +658,48 @@ def run(books: list[config.Book], *, offline: bool = False) -> list[Issue]:
     for path, msg in config.i18n_problems(i18n_langs):
         _err(issues, path, 0, msg)
     try:
-        lock = lean.Lock.load()
+        lock = lean.Lock.load(offline=offline)
     except (lean.LeanError, ValueError, KeyError) as exc:
         _err(issues, paths.LOCK_FILE, 0, f"unreadable lock: {exc}")
         lock = None
     models_by_book: dict[str, dict[str, EditionModel]] = {}
     for book in books:
+        from . import derived, page_lines
+
+        for path, actual, limit in page_lines.check_book(book):
+            _err(issues, path, limit + 1, page_lines.message(actual, limit))
+
+        try:
+            derived.refresh(book)
+        except config.ConfigError as exc:
+            _err(issues, book.dir / "book.toml", 0, str(exc))
         for lang in book.languages:
             if not config.has_i18n(lang):
                 _err(issues, book.dir / "book.toml", 0,
                      f"edition {lang!r} has no i18n table: add i18n/{lang}.toml (copy theme/i18n/en.toml)")
             if lang not in site.languages:
                 _warn(issues, book.dir / "book.toml", 0, f"edition {lang!r} is not in site.toml languages")
+        from . import figure
+        _changed, figure_errors = figure.build(book)
+        for message in figure_errors:
+            _err(issues, book.dir / "figures", 0, message)
         models = load_book_models(book)
         models_by_book[book.slug] = models
         for model in models.values():
             issues.extend(model.issues)
-            check_env_policy(model, issues)
+            if model.summary is not None:
+                if book.max_chapters is not None:
+                    actual = model.summary.numbered_chapter_count()
+                    if actual > book.max_chapters:
+                        _err(issues, model.summary.path, 0,
+                             f"{actual} top-level numbered chapters exceed book.max_chapters = {book.max_chapters}. "
+                             "Integrate content into an existing thematic chapter (--parent) or reorganize within the cap.")
+                if book.max_chapter_depth is not None:
+                    for ch in model.summary.exceeding_numbered_depth(book.max_chapter_depth):
+                        _err(issues, model.summary.path, ch.line, numbered_depth_message(ch, book.max_chapter_depth))
+            check_env_policy(model, issues, mode=site.trureturing_mode)
             check_orphans(model, issues)
+            check_headings(model, issues)
             check_links(model, site, issues)
             check_footnotes(model, issues)
             check_captions(model, issues)
@@ -614,6 +707,7 @@ def run(books: list[config.Book], *, offline: bool = False) -> list[Issue]:
             if model.summary is not None and not model.chapters:
                 _warn(issues, model.edition.summary, 0, "edition has no chapters yet")
         check_parity(book, models, issues)
+        check_heading_parity(book, models, issues)
         check_image_parity(book, models, issues)
         check_drawn_images(book, models, issues)
         check_unused_figures(book, models, issues)

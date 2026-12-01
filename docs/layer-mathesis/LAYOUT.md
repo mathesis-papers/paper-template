@@ -133,7 +133,7 @@ The checker reads this JSON block; do not duplicate these lists in code.
   "forbidden_directories": ["docs/project", "validation", "evidence", "artifacts", "logs", "handoffs", "run-records", "__pycache__"],
   "forbidden_filenames": ["*.log", "*.jsonl", "*.pyc", "*.tmp", "*.bak", "*.template-new", "*handoff*", "validation-*", "validation_*", "validation.*", "evidence-*", "evidence_*", "evidence.*", "run-record*", "run_record*", "one-off*", "one_off*", "prepare-*.py", "audit-*.py"],
   "built_suffixes": [".pdf", ".epub", ".pptx", ".mp4", ".mov", ".zip", ".tar", ".gz", ".tgz", ".aux", ".toc", ".synctex"],
-  "local_only": ["build", "_site", ".cache", ".venv", "node_modules", "__pycache__", ".DS_Store"],
+  "local_only": ["build", "_site", ".cache", ".venv", "node_modules", "__pycache__", ".DS_Store", "theme/generated", "theme/slides/styles/backdrop.jpg", "theme/slides/styles/backdrop.json"],
   "size_limit": 2097152
 }
 ```

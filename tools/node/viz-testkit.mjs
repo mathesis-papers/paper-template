@@ -210,7 +210,7 @@ export const capitalGreek = (page) => page.evaluate(() => {
  *           no legend entry and their band ends above a legend along the bottom; each button is rendered, named,
  *           visible and on top where it is drawn; a title with text is not hidden
  */
-const stageView = (page, sel, figure = false) => page.evaluate(([sel, figure]) => {
+export const stageView = (page, sel, figure = false) => page.evaluate(([sel, figure]) => {
   const stage = document.querySelector(sel); if (!stage) return null;
   const css = (el) => getComputedStyle(el), root = document.documentElement;
   const shown = (el) => { if (!el || !el.getClientRects().length || css(el).visibility === 'hidden') return false; for (let a = el; a; a = a.parentElement) if (css(a).opacity === '0') return false; return true; };
@@ -234,12 +234,20 @@ const stageView = (page, sel, figure = false) => page.evaluate(([sel, figure]) =
   };
   const sx = scrollX, sy = scrollY, rv = css(root).overflowY, scroller = rv !== 'visible' ? rv : css(document.body).overflowY;
   const scrolls = !figure && scroller !== 'hidden' && scroller !== 'clip';
-  // what is hit at a point inside el, brought into view as a reader would; undefined when it cannot be
+  // What is hit at the same point inside el, brought into view as a reader would; undefined when it cannot be.
+  // Chromium rounds hit coordinates at the viewport edge: the last fractional CSS pixel can return null.
+  // Keep a whole CSS pixel at the far edges, by scrolling rather than moving the sample within the element.
   const look = (el, fx, fy) => {
     const pt = () => { const r = el.getBoundingClientRect(); return [r.left + Math.min(Math.max(r.width * fx, 3), r.width - 3), r.top + Math.min(Math.max(r.height * fy, 3), r.height - 3)]; };
     let [x, y] = pt();
-    if ((y < 0 || y >= innerHeight) && scrolls) { window.scrollBy(0, y - innerHeight / 2); [x, y] = pt(); }
-    return x >= 0 && x < innerWidth && y >= 0 && y < innerHeight ? document.elementFromPoint(x, y) : undefined;
+    const before = [x, y], start = [scrollX, scrollY];
+    const insideX = () => x >= 0 && x <= innerWidth - 1, insideY = () => y >= 0 && y <= innerHeight - 1;
+    if (scrolls && (!insideX() || !insideY())) {
+      window.scrollBy(insideX() ? 0 : x - innerWidth / 2, insideY() ? 0 : y - innerHeight / 2);
+      [x, y] = pt();
+    }
+    return { hit: x >= 0 && x < innerWidth && y >= 0 && y < innerHeight ? document.elementFromPoint(x, y) : undefined,
+      point: `sample ${before.join(',')} → ${x},${y}; scroll ${start.join(',')} → ${scrollX},${scrollY}; viewport ${innerWidth}×${innerHeight}` };
   };
   const layout = [], hud = [];
 
@@ -251,9 +259,9 @@ const stageView = (page, sel, figure = false) => page.evaluate(([sel, figure]) =
   }
   const rail = document.querySelector('footer.rail');
   for (const el of [...flow, ...(shown(rail) ? [rail] : [])]) for (const [fx, fy] of [[0.1, 0], [0.9, 0], [0.1, 1], [0.9, 1]]) {
-    const hit = look(el, fx, fy), where = `${fy ? 'bottom' : 'top'} ${fx < 0.5 ? 'left' : 'right'}`;
-    if (hit === undefined) layout.push(`${who(el)} (${where}) cannot be ${figure ? 'seen in the frame' : 'scrolled into view'}`);
-    else if (!hit || (hit !== el && !el.contains(hit))) layout.push(`${who(el)} (${where}) is painted over by ${who(hit)}`);
+    const { hit, point } = look(el, fx, fy), where = `${fy ? 'bottom' : 'top'} ${fx < 0.5 ? 'left' : 'right'}`;
+    if (hit === undefined) layout.push(`${who(el)} (${where}) cannot be ${figure ? 'seen in the frame' : 'scrolled into view'} (${point})`);
+    else if (!hit || (hit !== el && !el.contains(hit))) layout.push(`${who(el)} (${where}) is painted over by ${who(hit)} (${point})`);
   }
   if (figure && root.scrollHeight > innerHeight) layout.push(`the frame scrolls by ${root.scrollHeight - innerHeight}px`);
   window.scrollTo(sx, sy);
@@ -277,9 +285,9 @@ const stageView = (page, sel, figure = false) => page.evaluate(([sel, figure]) =
   const floor = legend.length ? Math.min(...legend.map((g) => g.t)) : clip.b, low = floor > (clip.t + clip.b) / 2;
   if ((title.length || buttons.length) && legend.length && low && band > floor + 0.5) hud.push(`the band of the title and buttons ends at ${Math.round(band)}, below the top of the legend at ${Math.round(floor)}`);
   for (const b of buttons) {
-    const hit = look(b.el, 0.5, 0.5);
-    if (hit === undefined) hud.push(`${b.what} cannot be brought into view`);
-    else if (!hit || !b.el.contains(hit)) hud.push(`${b.what} is covered by ${who(hit)}`);
+    const { hit, point } = look(b.el, 0.5, 0.5);
+    if (hit === undefined) hud.push(`${b.what} cannot be brought into view (${point})`);
+    else if (!hit || !b.el.contains(hit)) hud.push(`${b.what} is covered by ${who(hit)} (${point})`);
   }
   window.scrollTo(sx, sy);
   const room = Math.round((low ? floor : clip.b) - band);
@@ -511,10 +519,12 @@ const railState = (page) => page.evaluate((sel) => {
   if (!range) bad.push('no slider');
   const tau = rail.querySelector('.clock .tau');
   const num = (s, empty) => (s === '' ? empty : parseFloat(s));   // an absent min is the default 0
+  const step = Number(range?.step);
   return {
     overflow: Math.max(root.scrollWidth - root.clientWidth, body.scrollWidth - body.clientWidth), bad,
     width: range ? range.getBoundingClientRect().width : 0, value: range ? parseFloat(range.value) : NaN, max: range ? parseFloat(range.max) : NaN,
     min: range ? num(range.min, 0) : NaN, disabled: !!range && range.matches(':disabled'),
+    step: range?.step === 'any' ? 0 : (Number.isFinite(step) && step > 0 ? step : 1),
     focused: !!range && document.activeElement === range, readout: tau ? tau.textContent.trim() : null
   };
 }, RAIL_RANGE);
@@ -596,8 +606,10 @@ async function railChecks(T, slug, id, lang, wait = 120) {
   const a = await railState(page);
   await page.mouse.move(at.x70, at.y, { steps: 6 }); await page.mouse.up(); await settle(page);
   const b = await railState(page);
-  const near = (s, f) => railDomain(s) && Math.abs(s.value / s.max - f) < 0.08;
-  check(`${tag}: dragging the slider moves the clock`, near(a, 0.25) && near(b, 0.7), `${a.value} → ${b.value} of ${b.max}`);
+  // The pointer coordinates include the thumb's end insets. A stepped slider then rounds to the nearest stop.
+  const near = (s, f) => railDomain(s) && Math.abs(s.value / s.max - f) < 0.08 + s.step / (2 * s.max);
+  check(`${tag}: dragging the slider moves the clock`, b.value > a.value && near(a, 0.25) && near(b, 0.7),
+    `${a.value} → ${b.value} of ${b.max} (step ${b.step || 'any'})`);
   await page.keyboard.press('Home'); await settle(page); const home = await railState(page);
   await page.keyboard.press('ArrowRight'); await settle(page); const right = await railState(page);
   await page.keyboard.press('End'); await settle(page); const end = await railState(page);
@@ -628,18 +640,34 @@ export async function spaceAfterCard(T, page, wait = 120) {
     if (await usable()) { card = c; break; }
   }
   if (!card) return;
-  // the button's state is written synchronously by play() and pause(), so it is read at once after each key: a clock
-  // that runs out by itself turns ▶ off but never on, and pressing the card again leaves both readings alike
-  const run = async () => {
-    await page.click(`[data-preset="${card}"]`); await settle(page, wait);
-    const s0 = await state();
-    await page.keyboard.press(' '); const s1 = await state();
-    await page.keyboard.press(' '); const s2 = await state();
-    return { ok: s0 !== s1 && s1 !== s2, detail: `card ${card}: playing ${s0} → Space → ${s1} → Space → ${s2}` };
-  };
-  let r = await run();
-  if (!r.ok) r = await run();   // once more: a clock may run out between reading it and the key (never twice)
-  check('keyboard: after a card is clicked, Space plays and pauses the clock', r.ok, r.detail);
+  // Read on both sides of the same real keydown dispatch. No animation frame can finish a short clock between
+  // these samples; separate Playwright reads can race even on two consecutive attempts. The bubble listener is
+  // installed after the page's handlers, so it sees their synchronous play()/pause() update, before default actions.
+  await page.click(`[data-preset="${card}"]`); await settle(page, wait);
+  await page.evaluate((sel) => {
+    const ctl = new AbortController(), edges = [];
+    const read = () => document.querySelector(sel)?.getAttribute('aria-pressed') ?? null;
+    let current = null;
+    window.__trvSpaceKeys = { edges, stop: () => ctl.abort() };
+    window.addEventListener('keydown', (ev) => {
+      if (ev.key === ' ' && !ev.repeat) { current = { before: read(), after: null }; edges.push(current); }
+    }, { capture: true, signal: ctl.signal });
+    window.addEventListener('keydown', (ev) => {
+      if (ev.key === ' ' && !ev.repeat && current) { current.after = read(); current = null; }
+    }, { signal: ctl.signal });
+  }, PLAY);
+  let edges;
+  try {
+    await page.keyboard.press(' ');
+    await page.keyboard.press(' ');
+  } finally {
+    edges = await page.evaluate(() => {
+      const watch = window.__trvSpaceKeys; watch.stop(); delete window.__trvSpaceKeys; return watch.edges;
+    });
+  }
+  const toggled = (e) => ['true', 'false'].includes(e.before) && ['true', 'false'].includes(e.after) && e.before !== e.after;
+  check('keyboard: after a card is clicked, Space plays and pauses the clock', edges.length === 2 && edges.every(toggled),
+    `card ${card}: ${edges.map((e) => `playing ${e.before} → Space → ${e.after}`).join('; ')}`);
   await page.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
 }
 

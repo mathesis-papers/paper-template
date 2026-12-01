@@ -73,13 +73,13 @@ def _cached(make_unit, build_fn, out: Path) -> Path:
 
 
 def _figures(book: config.Book) -> None:
-    """Draw the book's figures (``./tbook fig build``): the editions show the committed files, which
+    """Draw the book's figures (``./tbook fig build``): the editions show the generated files, which
     must be what the scripts draw now."""
     from . import figure
 
     changed, errors = figure.build(book)
     for p in changed:
-        print(f"  figure redrawn: {paths.rel(p)} (commit it)", flush=True)
+        print(f"  figure redrawn: {paths.rel(p)}", flush=True)
     if errors:
         raise RuntimeError("; ".join(errors))
 
@@ -104,6 +104,8 @@ def build(targets: list[str], books: list[config.Book], langs: list[str] | None 
           *, pdf_variants: list[str] | None = None, films: list[str] | None = None) -> BuildResult:
     """Build ``targets`` of ``books``. ``films`` (``--film``, with the target ``films`` only): render or restore
     these films; the other films of the books are only restored from the build cache (:func:`tbook.film.only`)."""
+    from . import theme
+    theme.write()
     check_films(targets, books, films)
     unknown = [lang for lang in langs or [] if not any(lang in book.languages for book in books)]
     if unknown:
@@ -111,17 +113,29 @@ def build(targets: list[str], books: list[config.Book], langs: list[str] | None 
         raise config.ConfigError(f"no {' or '.join(repr(lang) for lang in unknown)} edition in the selected "
                                  f"books: {have}")
     site = config.load_site()
+    from . import derived
+
+    for book in books:
+        derived.refresh(book)
     lock = lean.Lock.load()
     result = BuildResult()
     want = set(targets)
     if "all" in want:
         want = set(TARGETS)
+        if "pdf" not in targets and not site.build_release_pdfs:
+            want.discard("pdf")
+        if "epub" not in targets and not site.build_release_epubs:
+            want.discard("epub")
     for book in books:
-        if want & {"html", "pdf", "epub"}:
+        if want & {"html", "pdf", "epub", "slides"}:
             from . import figure
 
             if figure.names(book):
                 _timed(f"figures {book.slug}", lambda b=book: _figures(b), result)
+        if want & {"pdf", "epub", "site", "viz"}:
+            _timed(f"visualization images {book.slug}", lambda b=book: derived.images(b), result)
+        if result.failures:
+            continue
         models = load_book_models(book) if want & {"html", "pdf", "epub"} else {}
         for ed in book.editions:
             if langs and ed.lang not in langs:
@@ -132,7 +146,7 @@ def build(targets: list[str], books: list[config.Book], langs: list[str] | None 
 
                 out = html_dir(book.slug, ed.lang)
                 _timed(f"html {ed.key}", lambda o=out: _cached(
-                    lambda: buildcache.html_unit(site, book, ed.lang, o),
+                    lambda: buildcache.html_unit(site, book, ed.lang, o, lock=lock, model=model),
                     lambda: html.build_edition(site, book, ed, model, lock, o), o), result)
             if "pdf" in want:
                 from . import pandoc
@@ -142,14 +156,14 @@ def build(targets: list[str], books: list[config.Book], langs: list[str] | None 
                         continue
                     out = dist_dir(book.slug) / book.artifact(ed.lang, "pdf", variant)
                     _timed(f"pdf {ed.key} {variant}", lambda v=variant, o=out: _cached(
-                        lambda: buildcache.pdf_unit(site, book, ed.lang, v, o),
+                        lambda: buildcache.pdf_unit(site, book, ed.lang, v, o, lock=lock, model=model),
                         lambda: pandoc.build_pdf(site, book, ed, model, lock, v, o), o), result)
             if "epub" in want and book.outputs_epub:
                 from . import pandoc
 
                 out = dist_dir(book.slug) / book.artifact(ed.lang, "epub")
                 _timed(f"epub {ed.key}", lambda o=out: _cached(
-                    lambda: buildcache.epub_unit(site, book, ed.lang, o),
+                    lambda: buildcache.epub_unit(site, book, ed.lang, o, lock=lock, model=model),
                     lambda: pandoc.build_epub(site, book, ed, model, lock, o), o), result)
         if "slides" in want:
             from . import slides

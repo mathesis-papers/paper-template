@@ -1,0 +1,25 @@
+# 书库维护工具入口
+
+组件的用途、开发仓库和示例见 [Chrono Harness 用户与开发者入口](https://github.com/chrono-harness/chrono-harness-main)。
+
+开发分支为 `main`，正式分支为 `main`。本仓选装 `cache`、`ci`、`diagnostics`、`distribution`、`harness`、`host-bootstrap`、`host-release`、`inputs`、`instructions`、`judge-ci`、`judge-cost`、`judge-filemap`、`judge-mixed`、`judge-projects`、`registration`、`judge-routes`、`judge-workflow`、`pr`、`test-git`、`worktree`、`verus`。
+
+[组织协作规范](https://github.com/chrono-harness/chrono-harness-instructions/blob/dev/docs/contributing.md)
+
+首次检出运行 `mise trust` 和 `mise run harness-setup`。本仓默认安装策略为 `stable`，每次安装选择各工具最新正式版。固定配方读取 [.config/mise/conf.d/chrono-harness.toml](../.config/mise/conf.d/chrono-harness.toml)。模板答案 `tool_versions` 可以为每个工具选择 stable、preview 或精确标签。临时运行 `CHRONO_TOOL_CHANNEL=preview mise run harness-setup` 会为已选组织工具安装各自最新测试版，也可以把 `preview` 换成 `stable` 或精确的 `v` 标签。再次运行普通安装即可恢复本仓选择。CI 使用固定提交的组件安装 Action，校验 Linux 和 macOS 的二进制文件并核对宿主绑定。各分支、标签和 detached HEAD 使用相同规则。
+
+刷新根指南使用 `mise run harness-setup`。`.chrono-harness/rules.json` 可用 `all` 配合 `exclude`，或 `only` 配合 `include` 逐项选择规则 ID，`off` 关闭继承。
+
+用 `mise exec -- chrono-pr pr-reminders` 查看本地提醒，再运行 `mise exec -- chrono-pr pr-status --pr NUMBER --head-sha SHA` 查询 GitHub。
+
+首次设置由绿色模板的 bootstrap 读取当前检出的 `origin` 和默认分支。维护者调整选项时，在干净工作区运行 `uvx --from copier copier update --defaults --vcs-ref :current: --answers-file .chrono-harness/template-answers.yml`，再运行 `mise run harness-setup`。新建书库先提交首次安装生成的宿主答案。[模板升级说明](../docs/UPGRADING.md) · [上游安装说明](https://github.com/chrono-harness/chrono-harness-template/blob/84e33c8c80d88befce269a1e5f7734c4d1099cec/.chrono-harness/USAGE.md)
+
+## 从改动到下游采用
+
+在仓库根目录用 `mise run harness-check --list` 查看变更路径、FILEMAP 的依赖边和书库选测结果。用 `mise run harness-check` 执行所选检查。工作区默认与 `origin/main` 的分支点比较，包括未提交文件。可用 `--base <ref>` 指定基线。CI 的 Harness setup 作业取实际两个 Git 端点运行同一文件判官，书籍测试由原有 CI 矩阵执行。
+
+`.chrono-harness/FILEMAP.json` 逐文件登记模板维护责任、成本与消费边。`runtime-input` 指向读取它的文件，`test-execution` 指向书库选测、模板分发清单或首次设置的 Verus 验证。上游新增托管文件时同步登记。书库自有章节、模板层和附加文件进入该书库自己的 `tbook` 选测流程；结果中的书名、测试和导出格式来自实际书库。删除文件与边时同时读取基线。
+
+开 PR 用 `mise exec -- chrono-pr pr-open`，按上节的 `pr-status` 核对候选提交。合入并部署后运行 `mise run harness-accept --pr <编号>`，核对该 PR 的落地提交、宿主安装与 Pages 的具体成功作业和步骤。模板发版使用现有 tag 工作流；在下游升级 PR 合入后，加上 `--release vX.Y.Z` 比较该提交安装的模板清单与上游 tag，按 Release 缓存清单核验附件摘要。命令向 stdout 写入证据链接，缺少对应运行、版本不一致或原始检查失败时以非零状态退出。
+
+Pages 队列会合并等待中的发布。若该提交的运行已取消或完成但跳过部署，先用 `git fetch origin main` 取得完整历史，再在同一验收命令加 `--pages-sha <实际部署的完整 SHA>`。该提交须来自本分支的成功 push 部署、包含 PR 落地提交，并保留本次 PR 修改的文件。指定发行版时同时核对模板版本、清单和附件。输出分别记录原运行与覆盖它的部署。

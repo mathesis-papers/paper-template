@@ -1,6 +1,6 @@
 ---
 name: book-write
-description: 撰写或修改 books/<slug>/<lang>/ 下的章节时使用：定理环境、Lean 引用、数学、交叉引用、媒体嵌入的写法，多语言逐条对齐，以及 Lean 优先、带 DOI 的书面证明与形式化请求登记规则。
+description: 撰写或修改书籍各语言版本的章节时使用：保持正文浅层流畅与大节下沉附录、论证结构与禁止流水账，定理环境、Lean 引用、数学、交叉引用、媒体嵌入的写法，多语言逐条对齐，以及 Lean 优先、带 DOI 或源仓库的书面证明与形式化请求登记规则。
 ---
 
 # 撰写章节
@@ -22,11 +22,14 @@ description: 撰写或修改 books/<slug>/<lang>/ 下的章节时使用：定理
 
 ## 硬规则
 
-1. **显式区分验证状态。** `theorem / lemma / proposition / corollary` 默认带 `lean="<GID>"`，且锁文件解析为 Lean `theorem`。先检索并优先引用匹配的冻结 Lean 声明。仅在没有匹配验证、源文有书面证明且能引用 DOI 时，用 `status="written-proof" proof="<proof-id>" doi="<裸 DOI>" source="<原文定位>" request="<issue URL>"`，不得带 `lean`，每个语言版本必须有同 id 的非空 proof 块（可跨章）。只有真正开放的结果才用 `conjecture/problem`。书面证明由作者评审负责，工具不检查数学正确性或自动判定是否已有匹配 Lean 证明。必须在 trureturing-requests 搜索复用或新建 issue，并用英文标题、正文与评论登记书籍用途，标题与标记见 `docs/FORMALIZATION-REQUESTS.md`。见 AUTHORING §2。
+1. **显式区分验证状态。** `theorem / lemma / proposition / corollary` 默认带 `lean="<GID>"`，且锁文件解析为 Lean `theorem`。先检索并优先引用匹配的冻结 Lean 声明。仅在没有匹配验证、源文有书面证明时，用 `status="written-proof" proof="<proof-id>" doi="<裸 DOI>" source="<原文定位>" request="<issue URL>"`；没有 DOI 的新论文省略 `doi` 并填 `repository="<源论文仓库 HTTPS 地址>"`，不得带 `lean`，每个语言版本必须有同 id 的非空 proof 块（可跨章）。只有真正开放的结果才用 `conjecture/problem`。书面证明由作者评审负责，工具不检查数学正确性或自动判定是否已有匹配 Lean 证明。必须在 trureturing-requests 搜索复用或新建 issue，并用英文标题、正文与评论登记书籍用途、源仓库和书库仓库，标题与标记见 `docs/FORMALIZATION-REQUESTS.md`。见 AUTHORING §2。
 2. **陈述要忠实。** Lean 验证结果的书面陈述必须与 Lean 声明一致；written-proof 结果必须忠实于源文的陈述与论证（改写须保持同一结果；特例或变体只作明确比较，不当作该结果的验证）。引用 Lean 前先读源文件（锁文件里有行号：`./tbook check` 通过后，链接指向 `blob/<commit>/<module>.lean#L<line>`）和 trureturing 的 `Blueprint/<module>.md`。不夸大：存在性定理不写成算法，反例不写成“最小反例”。
 3. **证明块按证据负责。** Lean 结果的 proof 用于解释，可指向完整内核证明。written-proof 的关联 proof 必须忠实给出源文论证并注明出处，由作者与评审核对；不得声称由 Lean 检查。
 4. **多语言逐条对齐。** 每个语言版本的章节文件名、顺序相同；每章的环境序列（种类、`#id`、`lean`、`status`、`proof`、`doi`、`source`、`request`）与媒体序列完全相同。先改权威版本（`editions` 的第一个，默认中文），再同步其他版本。英文要自然、准确，不逐字硬译。
 5. **颜色与徽章有语义。** `LEAN ✓`（绿）只由构建根据锁文件生成；锁文件不能把所引 GID 全部解析为 Lean `theorem` 时，构建显示红色 `UNVERIFIED`（`./tbook check` 报错）。正文里不要手写“已验证”“✓”之类的标记，也不要写“已冻结”，除非它就是指构建生成的账本。
+6. **写书不写流水账，保持正文流畅，大节与细密推导下沉附录，章节增补按主题归位。** 编号主章只承担中心问题、直觉图像、手算例子、核心定理与证明骨架，保持浅层可读（遵守 `book.max_chapter_depth`，如设为 `2` 则至多到 `X.Y.Z`）；不按研究、形式化或 PR 提交顺序往页末、章末或书末顺手追加结果与新章节。新增或加强结论前先判归属（深化既有命题直接原位融合；独立推进主线的子论题按学科主题归入对应主章并用 `--before`／`--after` 放入逻辑位置，严禁把收官总纲章当作万能杂物筐；超长技术节、多页引理链、参数族变体与资源账本一律下沉至 `[numbering.unnumbered]` 专题附录，正文只留核心结论、直觉说明、主线实验／静图与流畅过渡，下沉既有页面时保留原文件名、`#id`、`lean` 属性与既有锚点；阶段性副产物留上游或 Issue，不必强行入书）；确定入书则交代动机与双语前后过渡，并收束已被覆盖的旧段落。若专著设有 `book.max_chapters` 或 `book.max_chapter_depth` 上限，不得突破；技术体量膨胀时优先下沉专题附录而非轻拆新书。禁止连续堆砌孤立的“定理—证明”清单、在正文中泄露工作流或批次过程、为规避页长在主章内层层套娃切出四五级子页，或为单条零散结果切出微型子页。详见[写作手册“论证结构与禁止流水账”](../../docs/AUTHORING.md#论证结构与禁止流水账)、[“正文流畅与超大技术节下沉附录”](../../docs/AUTHORING.md#正文流畅与超大技术节下沉附录)与[“新增章节与子节的归位原则”](../../docs/AUTHORING.md#新增章节与子节的归位原则)。
+
+引用编号条目、冻结声明、论文、外部源码和图表时，按[写作手册第 4 节](../../docs/AUTHORING.md#4-引用与链接)选择写法。同步译本时核对引文的作品、版本和原文定位。
 
 ## 写法速查
 
@@ -61,6 +64,9 @@ description: 撰写或修改 books/<slug>/<lang>/ 下的章节时使用：定理
 :::
 ```
 
+- 长章拆分先按 `docs/AUTHORING.md` 的“章节命名与长章拆分”与“正文流畅与超大技术节下沉附录”操作：主线子节用 `new-chapter --parent` 在 `book.max_chapter_depth` 内建立浅层结构；若某节因长证明链或参数族展开变得臃肿，改为在正文保留结论、直觉、主线媒体与过渡，将完整技术子树下沉至 `[numbering.unnumbered]` 专题附录（保留原文件名、`#id`、`lean` 与既有锚点，双语同步调整目录与显示编号）。
+- 本书设置了 `book.max_page_lines` 时，改完用 `./tbook check --page-lines-only --book <slug>` 离线核对全部版本；CI 检查新增或变更后的整份 Markdown，配置变更复查该书。超限时先判断是主线内容还是技术推导：主线内容按完整论题拆浅层子页，超长技术证明与细密分支直接下沉专题附录，同步双语与链接，不拆断证明、不靠压行规避，也不在编号主章内为凑行数层层套娃或切出微型子页。
+- 每页一个一级标题，文字与本语言的 `SUMMARY.md` 一致；页内标题不跳级，各语言保持相同的层级序列。编号和分隔符按整本书的约定统一，子页面编号沿目录层级继续；改已发布标题时保留原片段 id。不要把标题校验警告留到导出后才处理。
 - 形式结论、定义、开放条目必须有 `#id`；id 一经发布不要改（外链依赖它）。
 - 数学：行内 `$…$`，块级 `$$` 独占一行、前后空行；不用 `\(`、`\[`。
 - 标题（`title="…"` 与 SUMMARY 章节标题）是行内 Markdown：`$…$` 外写 `C\*-代数`、`\$5` 时各端都显示 C*-代数、$5；不要在标题里用强调或行内代码（`docs/AUTHORING.md` §2）。
@@ -90,8 +96,11 @@ PDF 一端由 `tools/filters/typst-compat.lua` 负责与 KaTeX 保持一致：�
 
 把源文已证结果写成显式 written-proof 之前，先在所钉提交上搜索匹配的冻结声明；真正未证才用 conjecture。经典结论常常已经冻结，只是换了名字，或以有限维、固定参数、等价改写的形式出现。trureturing 每个 `D5/**/*.lean` 文件头有一行英文 `digest:` 摘要：
 
+本地上游默认使用 `~/trureturing`；用户显式指定时先将该路径设为 `TRURETURING_DIR`，否则沿用已有值。后续形式化与钉版继续使用这个目录。
+
 ```bash
-T="${TRURETURING_DIR:-../trureturing}"
+export TRURETURING_DIR="${TRURETURING_DIR:-$HOME/trureturing}"
+T="$TRURETURING_DIR"
 C=$(python3 -c "import json; print(json.load(open('trureturing.lock.json'))['commit'])")
 git -C "$T" grep -n -i -E 'digest: .*(stinespring|trace distance)' "$C" -- D5
 git -C "$T" cat-file -e "$C:Golden/Frozen/state/<模块路径>.lean.json" && echo frozen
@@ -107,21 +116,21 @@ git -C "$T" cat-file -e "$C:Golden/Frozen/state/<模块路径>.lean.json" && ech
 - **Lean 的全函数约定。** 除以零得 `0`、`Real.log 0 = 0`、`ZMod` 的 `.val` 取标准代表元、自然数减法截断。陈述涉及这些边界时，把约定写进定义或紧随其后的说明，否则书面陈述在边界情形与 Lean 不一致。
 - **模块里的局部实例与记号。** 同一个 `‖·‖` 可能是算子范数，也可能是模块用 `local instance` 指定的希尔伯特—施密特范数；`star`、`•`、`*ᵥ` 同理。读源文件的 `open`、`variable` 与 `local instance`，不要只读定理那几行。
 - **库里的命题名照定义展开。** 引用 Mathlib 的命名命题（如 `RiemannHypothesis`）时写出它的定义；它与教科书表述的等价若依赖未形式化的事实，要说出来。
-- **Lean 没有陈述的推论不能冒用 Lean 徽章。** 模块文档写明“不陈述某推论”时，不能把该推论当作 Lean 已验证；无 DOI 来源时作为“手工推导，未在本书形式化”的注记，满足书面证明与请求登记要求时才可使用紫色定理框。
+- **Lean 没有陈述的推论不能冒用 Lean 徽章。** 模块文档写明“不陈述某推论”时，不能把该推论当作 Lean 已验证；没有 DOI 的新论文必须以源论文仓库地址作为来源，满足书面证明与请求登记要求时才可使用紫色定理框。
 
 ### 手写的计数、清单与数值
 
-- 新增或删除定理级环境后，更新正文里手写的条数与清单：章首导言、各部小结、文献注记里“本章已验证的 N 条”、附录的对照表。先 `grep -rn '条正式\|条定理\|Lean-verified' books/<slug>/` 找一遍，各语言版本都要改。
+- 删除手工维护的全书计数、排名、声明表与统计地图；需要展示时用 `::: {.stats src="summary"}` 选择编译视图（另可选 `evidence`、`environments`、`kinds`、`chapters`、`pages`、`declarations`、`reuse`），默认嵌入表格，`display="link" format="html|markdown|csv|json"` 链接独立产物，索引与复用表可按 `group` 筛选。下游自行选择；命令行用 `./tbook stats --book <slug> --write` 按需导出，不把统计写回受版本管理的正文、图注、幻灯片或程序。旧统计的核对使用 `./tbook stats --book <slug>` 或 `stats.collect(book)` 的正式解析结果。已有 `[derived]` 生成器时，增删引用后运行 `./tbook sync --book <slug>`，修改生成器的论述模板，不手改生成结果；`./tbook check` 会只读检查新鲜度。方法见 `docs/AUTHORING.md` 的“统计与派生产物”。避免在散文中重复罗列会随正文变动的总数和排名；保留的人工计数仍须逐语核对。
 - “GID—源码行—摘要”这类对照行从 `trureturing.lock.json` 生成，不手抄。
 - 算例里的数值独立复算；写“四舍五入到所示位数”时确实是四舍五入而不是截断。各语言版本的数字应当逐个相同，而环境对齐检查不比较数字：把两版同一环境里的数字序列抽出来比对一次。
 
 ## 步骤
 
-1. 确认要写的每条形式结论在 trureturing 中已有冻结声明：在 trureturing checkout 中搜索 `D5/`，或读 `Golden/Frozen/state/<module>.lean.json`。没有 → 若源文有证明，按 DOI、原文定位和对应 issue 登记显式书面证明，并关联每版证明；没有 DOI 时保留注明边界的注记，不使用书面证明徽章；若确实开放，用 conjecture/problem。需要内核验证且已获授权时再走 `skills/theorem-formalize`。
+1. 确认要写的每条形式结论在 trureturing 中已有冻结声明：在 trureturing checkout 中搜索 `D5/`，或读 `Golden/Frozen/state/<module>.lean.json`。没有 → 若源文有证明，按 DOI 或源论文仓库地址、原文定位和对应 issue 登记显式书面证明，并关联每版证明；若确实开放，用 conjecture/problem。需要内核验证且已获授权时再走 `skills/theorem-formalize`。
 2. 在权威版本中写作；新增 GID 后运行 `./tbook pin --refresh`（不移动提交，只解析新引用）。
 3. 同步其他语言版本（同样的 id、lean、顺序）。
-4. `./tbook check` 必须 0 错误；处理警告（未列入 SUMMARY 的文件、未使用的锁条目）。
-5. `./tbook build html --book <slug>`，用 `./tbook serve` 打开改动的页面，在中英两个版本、深浅两种主题、桌面与手机宽度（约 390 px）下看一遍。改动了公式或表格时，`./tbook build pdf epub --book <slug>` 也要跑：epubcheck 的错误与 PDF 的转换问题只在各自的构建里暴露（见“容易踩的坑”）。
+4. `./tbook check` 必须 0 错误；处理警告（未列入 SUMMARY 的文件、未使用的锁条目）。只改正文文字（含定理环境属性、交叉引用及随之的钉版）时，本地验证到这一步与第 5 步的构建为止，不运行 `./tbook test`：受影响的浏览器套件、影片、幻灯片与导出检查由 PR 的 CI 执行（`CLAUDE.md` 第 8 条）。
+5. `./tbook build html --book <slug>`，检查构建日志与适用的自动检查结果。改动了公式或表格时，`./tbook build pdf epub --book <slug>` 也要跑：epubcheck 的错误与 PDF 的转换问题只在各自的构建里暴露（见“容易踩的坑”）。普通正文修改不默认截图或打开页面逐一查看；仅在出现相关错误或警告，或任务明确要求视觉／版式检查与修复时，按 [book-export](../book-export/SKILL.md) 排查受影响页面。
 6. 提交：说明改了哪些章节、新增了哪些 GID。提交说明与 PR 正文不写模型或生成工具的标识；创建 PR 的工具若在正文末尾自动追加了署名页脚，创建后把正文原样再保存一次，去掉它。
 
 ## 禁止
@@ -131,5 +140,6 @@ git -C "$T" cat-file -e "$C:Golden/Frozen/state/<模块路径>.lean.json" && ech
 - 手改 `trureturing.lock.json`（只能由 `./tbook pin` 写）。
 - 在本仓库写 `.lean` 文件或 Lean 证明。
 - 让各语言版本的环境序列不一致，或只改一种语言。
+- 把章节写成流水账、在主章内深层套娃或无脑追加章节：按时间顺序往页末粘贴孤立的“定理—证明”补丁、泄露研究批次或提交流水、为规避页长在编号主章下切出超出 `book.max_chapter_depth` 的四五级技术深树或空壳中转目录、为单条零散引理切碎目录新建微型子页，或无视主题归属与 `book.max_chapters` 上限直接往书末及收官章末尾顺手堆叠新章新节。
 
 当前版本来自 `trureturing.lock.json`，不复制 SHA 到源码。正文与审计表用 `docs/AUTHORING.md` 的保留链接标签；幻灯片用 `<PinnedCommit />`（复用主题的 `pinned`）；可视化锚点用 `data-lean-gid` / `data-trureturing-path` 和 `href="#"`，由构建与本地预览解析。动态声明数据可从 `../assets/trureturing.json` 取得（构建生成、本地预览从锁读取；不提交该文件）。真实历史版本仍按历史事实保留。钉版后复核摘要变化与媒体陈述，再重建；纯提交或行号变化不要求改正文或媒体源码。

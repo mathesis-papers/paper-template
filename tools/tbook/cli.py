@@ -8,9 +8,10 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-from . import __version__, config, paths
+from . import __version__, config, lean, paths
 
 
 def _langs_titles(values: list[str] | None) -> dict[str, str]:
@@ -28,9 +29,14 @@ def _books(args) -> list[config.Book]:
 
 
 def cmd_check(args) -> int:
-    from . import check
-
-    issues = check.run(_books(args), offline=args.offline)
+    if getattr(args, "page_lines_only", False):
+        from . import page_lines
+        from .model import Issue
+        issues = [Issue("error", path, limit + 1, page_lines.message(actual, limit))
+                  for book in _books(args) for path, actual, limit in page_lines.check_book(book)]
+    else:
+        from . import check
+        issues = check.run(_books(args), offline=args.offline)
     gh = os.environ.get("GITHUB_ACTIONS") == "true"
     errors = [i for i in issues if i.severity == "error"]
     warnings = [i for i in issues if i.severity != "error"]
@@ -46,6 +52,13 @@ def cmd_check(args) -> int:
     return 1 if errors else 0
 
 
+def cmd_test(args) -> int:
+    from . import theme
+    theme.write()
+    from ci import testing
+    return testing.local(args)
+
+
 def cmd_pin(args) -> int:
     from pathlib import Path
 
@@ -58,7 +71,8 @@ def cmd_pin(args) -> int:
             print(f"pin: cannot write --report {args.report}: {exc}", file=sys.stderr)
             return 1
     try:
-        report = pin.pin(args.ref, refresh=args.refresh, offline=args.offline, dry_run=args.dry_run)
+        report = pin.pin(args.ref, refresh=args.refresh, offline=args.offline, dry_run=args.dry_run,
+                         follow=args.follow)
     except lean.LeanError as exc:
         print(f"pin: {exc}", file=sys.stderr)
         return 1
@@ -80,6 +94,23 @@ def cmd_pin(args) -> int:
     return 0
 
 
+def cmd_resolve_lock(args) -> int:
+    from . import pin
+
+    spec = lean.Lock.read_spec()
+    if args.branch_only and not isinstance(spec, lean.BranchLock):
+        return 0
+    if args.branch_head:
+        if isinstance(spec, lean.BranchLock):
+            print(pin.branch_head(spec))
+    else:
+        lock = lean.Lock.load()
+        if lock is None:
+            raise lean.LeanError("trureturing.lock.json is missing; run ./tbook pin")
+        print(lock.document(), end="")
+    return 0
+
+
 def cmd_build(args) -> int:
     from . import build
 
@@ -88,6 +119,44 @@ def cmd_build(args) -> int:
     for f in result.failures:
         print(f"FAILED {f}", file=sys.stderr)
     return 1 if result.failures else 0
+
+
+def cmd_stats(args) -> int:
+    from . import stats
+
+    rows = [stats.collect(book, exclude=tuple(args.exclude) if args.exclude else None) for book in _books(args)]
+    if (args.format or args.view or args.lang or args.group != "all") and not args.write:
+        raise config.ConfigError("stats: --format, --view, --lang and --group require --write")
+    if args.write:
+        selected = bool(args.format or args.view or args.lang or args.group != "all")
+        formats = args.format or (["markdown"] if selected else [])
+        views = args.view or (["declarations"] if args.group != "all" else ["summary"])
+        for data in rows:
+            exports = [(view, lang, fmt) for view in views for lang in args.lang or [data["lang"]] for fmt in formats]
+            for view, lang, fmt in exports:
+                stats.artifact_name(view, lang, fmt, args.group)
+            stats.write_artifact(data)
+            for view, lang, fmt in exports:
+                stats.export(data, view, lang, fmt, args.group)
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+    else:
+        for data in rows:
+            counts = data['environments']
+            kinds = ', '.join(f'{n} {k}' for k, n in data['kinds'].items()) or 'none'
+            print(f"{data['book']}/{data['lang']}: {data['total']} distinct declarations ({kinds})")
+            print(f"  environments: {counts['lean_verified']} Lean-verified, "
+                  f"{counts['written_proof']} written proofs, {counts['conjecture'] + counts['problem']} open")
+            print('  partitions: ' + ', '.join(f'{k} {len(v)}' for k, v in data['groups'].items()))
+    return 0
+
+
+def cmd_sync(args) -> int:
+    from . import derived
+
+    for book in _books(args):
+        derived.refresh(book, check=args.check)
+    return 0
 
 
 def cmd_requests(args) -> int:
@@ -100,7 +169,10 @@ def cmd_requests(args) -> int:
         for group in groups:
             print(f'{group["book_count"]} book(s), {group["result_count"]} result(s): {group["request"] or "MISSING ISSUE"}')
             for source in group["sources"]:
-                print(f'  DOI:{source["doi"]} | {source["source"]}')
+                citation = f'DOI:{source["doi"]}' if source.get("doi") else "No DOI"
+                print(f'  {citation} | {source["source"]}')
+                if source.get("repository"):
+                    print(f'  Source repository: {source["repository"]}')
             for use in group["uses"]:
                 print(f'  {use["book"]}/{use["chapter"]}#{use["id"]}')
         print(f'{len(groups)} formalization request(s)')
@@ -110,13 +182,17 @@ def cmd_requests(args) -> int:
 def cmd_cache(args) -> int:
     """./tbook cache status|key|prune|export: the build cache (tools/tbook/buildcache.py,
     docs/ARCHITECTURE.md)."""
-    from . import buildcache
+    from . import buildcache, derived, theme
+    theme.write()
 
     if args.cache_cmd == "key":
         print(buildcache.actions_key())
         return 0
     site = config.load_site()
-    current = buildcache.units(site, _books(args))
+    books = _books(args)
+    for book in books:
+        derived.refresh(book)
+    current = buildcache.units(site, books)
     if args.cache_cmd == "status":
         for unit in current:
             key = unit.key
@@ -137,9 +213,12 @@ def cmd_cache(args) -> int:
         return 0
     if args.cache_cmd == "export":
         manifest = buildcache.export(Path(args.dir), current, repo=site.repo or "")
-        n = len(json.loads(manifest.read_text(encoding="utf-8"))["entries"])
+        entries = json.loads(manifest.read_text(encoding="utf-8"))["entries"]
+        n = len(entries)
+        have = {(e["target"], e["unit"], e["key"]) for e in entries}
+        complete = all((u.target, u.name, u.key) in have for u in current if u.required)
         print(f"wrote {n} of {len(current)} unit(s) and {paths.rel(manifest)}")
-        return 0 if n == len(current) else 1
+        return 0 if complete else 1
     return 2
 
 
@@ -149,6 +228,8 @@ def _slides_backdrop(check: bool) -> int:
     there is nothing to do."""
     script = paths.ROOT / "tools" / "node" / "slides-backdrop.mjs"
     if not script.exists() or not (paths.THEME / "slides" / "styles" / "backdrop.css").exists():
+        return 0
+    if check and not (paths.THEME / "slides/styles/backdrop.jpg").is_file():
         return 0
     node = shutil.which("node")
     if not node:
@@ -199,7 +280,8 @@ def cmd_new_book(args) -> int:
 def cmd_new_chapter(args) -> int:
     from . import newbook
 
-    for p in newbook.new_chapter(args.book, args.name, _langs_titles(args.title)):
+    for p in newbook.new_chapter(args.book, args.name, _langs_titles(args.title), parent=args.parent,
+                                 before=args.before, after=args.after):
         print(f"created {paths.rel(p)}")
     return 0
 
@@ -260,25 +342,39 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"tbook {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    c = sub.add_parser("test", help="run only tests affected by branch and working-tree changes")
+    c.add_argument("--base", default="origin/main", help="comparison branch/ref (default: origin/main)")
+    c.add_argument("--list", action="store_true", help="show the selection without running tests")
+    c.add_argument("--full", action="store_true", help="explicitly select all tests")
+    c.add_argument("--slow", action="store_true", help="run selected visualization suites with slow frames")
+    c.set_defaults(fn=cmd_test)
+
     c = sub.add_parser("check", help="verify structure, bilingual parity and Lean citations")
     c.add_argument("--book", action="append", help="limit to a book slug (repeatable)")
     c.add_argument("--offline", action="store_true", help="do not fetch trureturing state over the network")
     c.add_argument("--strict", action="store_true", help="fail on warnings too")
+    c.add_argument("--page-lines-only", action="store_true", help="audit edition Markdown line limits without network or export tools")
     c.set_defaults(fn=cmd_check)
 
     c = sub.add_parser("requests", help="list formalization requests, grouped by issue and counted once per book/result")
     c.add_argument("--book", action="append")
-    c.add_argument("--json", action="store_true", help="emit DOI, source, issue and book/result usage counts as JSON")
+    c.add_argument("--json", action="store_true", help="emit DOI/repository, source, issue and book/result usage counts as JSON")
     c.set_defaults(fn=cmd_requests)
 
     c = sub.add_parser("pin", help="pin a trureturing commit and resolve cited declarations")
     c.add_argument("ref", nargs="?", help="commit SHA (full or abbreviated), branch or tag; it must be on the "
                                           "site.toml branch (default: that branch's head)")
     c.add_argument("--refresh", action="store_true", help="keep the pinned commit; re-resolve cited GIDs")
+    c.add_argument("--follow", action="store_true", help="record the configured branch instead of its current SHA")
     c.add_argument("--offline", action="store_true")
     c.add_argument("--dry-run", action="store_true", help="report changes without writing the lock")
     c.add_argument("--report", help="also write the Markdown report to this file")
     c.set_defaults(fn=cmd_pin)
+
+    c = sub.add_parser("resolve-lock", help="print the resolved trureturing lock as JSON")
+    c.add_argument("--branch-head", action="store_true", help="print only the current SHA, for branch locks")
+    c.add_argument("--branch-only", action="store_true", help="output nothing for a fixed SHA lock")
+    c.set_defaults(fn=cmd_resolve_lock)
 
     c = sub.add_parser("build", help="build html, pdf, epub, viz, slides, films and the site")
     c.add_argument("targets", nargs="*", choices=["all", "html", "pdf", "epub", "viz", "slides", "films", "site"],
@@ -286,7 +382,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--book", action="append")
     c.add_argument("--lang", action="append", help="limit to an edition language (repeatable)")
     c.add_argument("--variant", action="append", choices=list(config.PDF_VARIANTS), help="limit PDF variants")
-    c.add_argument("--film", action="append", metavar="NNN-NAME",
+    c.add_argument("--film", action="append", metavar="NAME",
                    help="with `build films`: render or restore only this film (repeatable); the others are only "
                         "restored from the build cache")
     c.set_defaults(fn=cmd_build)
@@ -307,6 +403,10 @@ def parser() -> argparse.ArgumentParser:
     c = sub.add_parser("new-chapter", help="add a chapter to every edition of a book")
     c.add_argument("book")
     c.add_argument("name", help="file name without .md, e.g. ch02-deficit")
+    c.add_argument("--parent", help="existing numbered chapter path, with or without .md; add a nested child")
+    position = c.add_mutually_exclusive_group()
+    position.add_argument("--before", metavar="CHAPTER", help="insert before an existing sibling")
+    position.add_argument("--after", metavar="CHAPTER", help="insert after an existing sibling and its descendants")
     c.add_argument("--title", action="append", required=True, help="LANG=TITLE, once per edition")
     c.set_defaults(fn=cmd_new_chapter)
 
@@ -351,6 +451,29 @@ def parser() -> argparse.ArgumentParser:
     t.add_argument("--force", action="store_true")
     c.set_defaults(fn=cmd_template)
 
+    c = sub.add_parser("stats", help="authoritative publication statistics (compact summary or --json)")
+    c.add_argument("--book", action="append")
+    c.add_argument("--exclude", action="append", default=[], help="generated index chapter to exclude")
+    c.add_argument("--json", action="store_true", help="include declarations and citation locations")
+    c.add_argument("--write", action="store_true", help="export build/statistics/<book>.json without changing sources")
+    from . import stats
+    c.add_argument("--view", action="append", choices=stats.VIEWS, help="view to export; repeat to select several")
+    c.add_argument("--format", action="append", choices=stats.FORMATS, help="view format; repeat to select several")
+    c.add_argument("--lang", action="append", help="artifact label language (counts use the authoritative edition)")
+    c.add_argument("--group", choices=stats.GROUPS, default="all", help="declaration group for declarations/reuse")
+    c.set_defaults(fn=cmd_stats)
+
+    c = sub.add_parser("artifacts", help="list, untrack or reject generated publication files in Git")
+    c.add_argument("action", choices=["list", "untrack", "check"])
+    c.add_argument("--book", action="append")
+    from . import artifacts
+    c.set_defaults(fn=artifacts.cli)
+
+    c = sub.add_parser("sync", help="refresh configured book-owned derived data and images")
+    c.add_argument("--book", action="append")
+    c.add_argument("--check", action="store_true", help="read-only freshness check")
+    c.set_defaults(fn=cmd_sync)
+
     c = sub.add_parser("cache", help="build cache: status, key, prune, export (see docs/ARCHITECTURE.md)")
     csub = c.add_subparsers(dest="cache_cmd", required=True)
     t = csub.add_parser("status", help="every build unit, its key and whether the store has it")
@@ -393,7 +516,20 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
+        if (args.fn in (cmd_build, cmd_check, cmd_serve, cmd_lean_project, cmd_stats, cmd_media) and
+                not getattr(args, "page_lines_only", False) and
+                not os.environ.get("TBOOK_LOCK_SNAPSHOT") and
+                isinstance(lean.Lock.read_spec(), lean.BranchLock)):
+            lock = lean.Lock.load(offline=getattr(args, "offline", False))
+            with tempfile.TemporaryDirectory(prefix="tbook-lock-") as directory:
+                snapshot = Path(directory) / "trureturing.lock.json"
+                lock.save(snapshot)
+                os.environ["TBOOK_LOCK_SNAPSHOT"] = str(snapshot)
+                try:
+                    return int(args.fn(args) or 0)
+                finally:
+                    del os.environ["TBOOK_LOCK_SNAPSHOT"]
         return int(args.fn(args) or 0)
-    except config.ConfigError as exc:
+    except (config.ConfigError, lean.LeanError) as exc:
         print(f"tbook: {exc}", file=sys.stderr)
         return 2

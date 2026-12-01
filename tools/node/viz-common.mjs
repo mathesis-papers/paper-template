@@ -13,6 +13,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { bookDirs, hiddenBy, hiddenError, hidePatterns } from './slides-lib.mjs';
+import { readTrureturingLock } from './trureturing-lock.mjs';
+import { blobUrl, parseGid, sourceUrl } from './lean-gid.mjs';
+
+export { parseGid };
 
 export const ROOT = path.resolve(process.env.TBOOK_ROOT || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..'));
 export const BOOKS = path.join(ROOT, 'books');
@@ -31,7 +35,6 @@ export const RESERVED = ['tests', 'assets'];
 export const RUNTIME_FILES = ['theme.css', 'shell.js', 'kit.js', 'solid-core.js', 'hub.css', 'hub.js', 'favicon.svg'];
 export const EXTERNAL_PREFIX = 'trureturing-visualize:';
 export const EXTERNAL_BASE = 'https://the-omega-institute.github.io/trureturing-visualize/viz/';
-const GID_RE = /^(D[0-9]+\/S[0-9]+\/(?:[A-Za-z_][A-Za-z0-9_]*\/)*[A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*)$/;
 
 export const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/') || '.';
 
@@ -73,31 +76,24 @@ export function writeRegistry(book, reg) {
 
 /** trureturing.lock.json, or null when it does not exist. */
 export function readLock() {
-  if (!fs.existsSync(LOCK_FILE)) return null;
-  return JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
-}
-
-export function parseGid(gid) {
-  const m = GID_RE.exec(String(gid || '').trim());
-  return m ? { module: m[1], name: m[2] } : null;
+  return readTrureturingLock(ROOT);
 }
 
 /** Permalink of a declaration's Lean source at the pinned commit (same as tbook.lean.Lock.source_url). */
 export function leanUrl(lock, gid) {
-  const g = parseGid(gid);
+  const g = parseGid(gid, lock);
   if (!lock || !g) return '';
   const d = (lock.declarations || {})[gid];
-  const line = d && d.line ? `#L${d.line}` : '';
-  return `https://github.com/${lock.repo}/blob/${lock.commit}/${g.module}.lean${line}`;
+  return sourceUrl(lock, g.module, d?.line);
 }
 /** Permalink of any path of the trureturing repository at the pinned commit. */
 export function trureturingUrl(lock, p) {
-  return lock ? `https://github.com/${lock.repo}/blob/${lock.commit}/${String(p).replace(/^\/+/, '')}` : '';
+  return lock ? blobUrl(lock, String(p).replace(/^\/+/, '')) : '';
 }
 /** Short Lean name of a locked declaration (`deficit_three_valued`). */
 export function leanShortName(lock, gid) {
   const d = lock && (lock.declarations || {})[gid];
-  const full = d ? d.name : (parseGid(gid) || {}).name || gid;
+  const full = d ? d.name : (parseGid(gid, lock) || {}).name || gid;
   return String(full).split('.').pop();
 }
 
@@ -138,7 +134,8 @@ export function resolveHref(href, lock) {
 // same editions, SUMMARY selection, Markdown grammar, kind and attributes. The interpreter is chosen as ./tbook does.
 const CODE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CITATIONS_PY = 'import json, sys\nfrom tbook import config, viz\n'
-  + 'json.dump(viz.citations(config.load_book(sys.argv[1]), sys.argv[2]), sys.stdout)\n';
+  + 'read = viz.citations if len(sys.argv) > 2 else viz.citation_index\n'
+  + 'json.dump(read(config.load_book(sys.argv[1]), *sys.argv[2:]), sys.stdout)\n';
 function tbookPython() {
   if (process.env.TBOOK_PYTHON) return process.env.TBOOK_PYTHON;
   const venv = path.join(CODE_ROOT, '.venv', 'bin', 'python');
@@ -147,21 +144,25 @@ function tbookPython() {
 /** Every embed of `vizId` in the published chapters of `book`, as `./tbook build` reads them (tbook.viz.citations):
     [{ lang, preset, height }] by edition (book.toml order), SUMMARY.md chapter and position; preset is null for the
     whole lab, height is the frame height in pixels. Throws when the book tools cannot run or cannot read the book. */
-export function vizCitations(book, vizId) {
+function readCitations(book, vizId) {
   const py = tbookPython();
   const pythonPath = [path.join(CODE_ROOT, 'tools'), process.env.PYTHONPATH].filter(Boolean).join(path.delimiter);
-  const r = spawnSync(py, ['-c', CITATIONS_PY, book.dir, vizId], {
+  const r = spawnSync(py, ['-c', CITATIONS_PY, book.dir, ...(vizId === undefined ? [] : [vizId])], {
     cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26, env: { ...process.env, PYTHONPATH: pythonPath, TBOOK_ROOT: ROOT }
   });
   const why = r.error ? r.error.message : r.status !== 0 ? (r.stderr || `exit ${r.status ?? r.signal}`).trim() : '';
-  const fail = (detail) => new Error(`cannot read the citations of viz "${vizId}" in ${rel(book.dir)} with ${py} (tbook.viz.citations): ${detail}`);
+  const subject = vizId === undefined ? 'all visualizations' : `viz "${vizId}"`;
+  const fail = (detail) => new Error(`cannot read the citations of ${subject} in ${rel(book.dir)} with ${py} (tbook.viz.citations): ${detail}`);
   if (why) throw fail(why);
   try { return JSON.parse(r.stdout); } catch (e) { throw fail(`unreadable output (${e.message})`); }
 }
+export function vizCitations(book, vizId) { return readCitations(book, vizId); }
+/** One scan of every published edition, for tools planning several visualizations in the same book. */
+export function vizCitationIndex(book) { return new Map(Object.entries(readCitations(book))); }
 /** The cards of `vizId` that the chapters of `book` cite: [{ preset, lang }], one per card and language. */
-export function citedCards(book, vizId) {
+export function citedCards(book, vizId, citations = vizCitations(book, vizId)) {
   const out = new Map();
-  for (const { preset, lang } of vizCitations(book, vizId)) if (preset) out.set(`${preset}.${lang}`, { preset, lang });
+  for (const { preset, lang } of citations) if (preset) out.set(`${preset}.${lang}`, { preset, lang });
   return [...out.values()];
 }
 

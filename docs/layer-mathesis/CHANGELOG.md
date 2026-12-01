@@ -1,5 +1,9 @@
 # Mathesis layer changelog
 
+## [0.8.5] - Unreleased
+
+- Adopt books template v1.29.1. Recognize its locally generated theme tokens and slide backdrops during layout checks. Git-tracked output still undergoes the existing checks.
+
 ## [0.8.4] - 2026-12-01
 
 - Fix the documented standalone setup path: an installed `lean/targets.json` now establishes layout ownership of the existing proof area, its two workflows and their required parent directories without requiring a Mathesis catalog `paper.json`. Keep catalog selection, release readiness, target/source admission, exact proof CI and eligible credit under their existing authorities; an installed empty registry remains `research_ready: false`.

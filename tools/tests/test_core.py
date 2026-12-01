@@ -241,7 +241,7 @@ def chapters(lang: str) -> dict[str, str]:
             {'由' if zh else 'By'} [@thm-a] {'与' if zh else 'and'} [@lem-b].
             """,
         "part/ch02-1.md": f"""\
-            # {'第一节' if zh else 'Section'}
+            # {'第二章第一节' if zh else 'Section 2.1'}
 
             ::: {{.corollary #cor-c lean="{GID_INT}"}}
             [@thm-a].
@@ -249,21 +249,21 @@ def chapters(lang: str) -> dict[str, str]:
 
             ![fig](../../assets/fig.svg)
             """,
-        "appendix-a.md": """\
-            # A
+        "appendix-a.md": f"""\
+            # {'附录甲' if zh else 'Appendix A'}
 
-            ::: {.example #ex-a}
+            ::: {{.example #ex-a}}
             x
             :::
             """,
-        "appendix-b.md": """\
-            # B
+        "appendix-b.md": f"""\
+            # {'附录乙' if zh else 'Appendix B'}
 
-            ::: {.remark #rem-b}
+            ::: {{.remark #rem-b}}
             y
             :::
 
-            ::: {.problem #prob-p title="Open"}
+            ::: {{.problem #prob-p title="Open"}}
             z
             :::
             """,
@@ -444,6 +444,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(book.edition("zh").key, "demo/zh")
             self.assertEqual(book.edition("zh").summary, repo.root / "books" / "demo" / "zh" / "SUMMARY.md")
             self.assertEqual(book.code, "DEMO")
+            self.assertEqual(book.doi, "")
             self.assertEqual(book.outputs_pdf, ["screen", "print"])
             self.assertTrue(book.outputs_epub and book.outputs_html)
             self.assertEqual(book.artifact("zh", "pdf", "print"), "demo-1.2.3-zh-print.pdf")
@@ -483,6 +484,16 @@ class ConfigTests(unittest.TestCase):
             write(repo.root / "books" / "Bad_Slug" / "book.toml", '[book]\ntitle="x"\n')
             with self.assertRaisesRegex(config.ConfigError, "kebab-case"):
                 config.load_book("Bad_Slug")
+
+    def test_doi_normalization_and_local_zenodo_discovery(self):
+        with CoreRepo() as repo:
+            write(repo.root / "README.md", "DOI: https://doi.org/10.5281/zenodo.12345678\n")
+            book = repo.book("from-readme")
+            self.assertEqual(book.doi, "10.5281/zenodo.12345678")
+            explicit = repo.book("explicit", toml='[book]\ntitle = "Explicit"\ndoi = "https://zenodo.org/doi/10.5281/zenodo.87654321"\n')
+            self.assertEqual(explicit.doi, "10.5281/zenodo.87654321")
+            with self.assertRaisesRegex(config.ConfigError, "invalid DOI"):
+                repo.book("invalid", toml='[book]\ntitle = "Invalid"\ndoi = "doi.invalid"\n')
             with self.assertRaisesRegex(config.ConfigError, "not found"):
                 config.load_book("missing")
 
@@ -748,6 +759,28 @@ class LeanTests(unittest.TestCase):
                 lean.parse_gid(bad)
         self.assertEqual(lean.split_gids(f" {GID_3V}, {GID_INT}\n{GID_DEF} "), [GID_3V, GID_INT, GID_DEF])
         self.assertEqual(lean.split_gids(""), [])
+
+    def test_frozen_axioms_follow_the_selected_declaration(self):
+        led = FakeLedger()
+        rows = led.states[MOD_INT]["declarations"]
+        rows[0].update(axioms=["propext"], libraries=["OmegaMath"])
+        rows[1].update(axioms=[], libraries=["Mathlib"])
+        for gid, expected in ((GID_DEF, ["propext"]), (GID_INT, [])):
+            resolved = lean.resolve(led, COMMIT, gid)
+            lock = make_lock({gid: resolved.to_lock()})
+            self.assertEqual(lock.get(gid).axioms, expected)
+        del rows[1]["axioms"]
+        self.assertNotIn("axioms", lean.resolve(led, COMMIT, GID_INT).to_lock())
+        rows[1]["axioms"] = sorted(lean.STD_AXIOMS)
+        resolved = lean.resolve(led, COMMIT, GID_INT)
+        self.assertEqual(resolved.axiom_status, "depends")
+        self.assertEqual(make_lock({GID_INT: resolved.to_lock()}).get(GID_INT).axioms,
+                         sorted(lean.STD_AXIOMS))
+        for invalid in (None, {}, "propext", ["sorryAx"], ["propext", "propext"],
+                        ["propext", "Quot.sound"]):
+            rows[1]["axioms"] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(lean.LeanError):
+                lean.resolve(led, COMMIT, GID_INT)
 
     def test_resolve(self):
         led = FakeLedger()
