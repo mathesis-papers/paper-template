@@ -16,7 +16,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/CHANGELOG.md": {
-      "sha256": "e4583bbdc490cef3412031d98f4bd3865f97d22e824e422c0c020eb60482acc5",
+      "sha256": "f4e6b520e994fce46bfe1a5eb43bb1bf9987d7fd5157ffdc8fd7c96307170af9",
       "mode": "100644"
     },
     "docs/layer-mathesis/CONTRIBUTE.md": {
@@ -24,7 +24,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/HARNESS.md": {
-      "sha256": "9273d7b0fcd9163b79ee7cef62f4e82cd65231e40e932f3dba8ec0fb8e895b1e",
+      "sha256": "6ceeb08aececeb3e36b58a634c60ff6d13988ffad25977f305934f36c4d0c08b",
       "mode": "100644"
     },
     "docs/layer-mathesis/LAYOUT.md": {
@@ -148,7 +148,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/harness/harness.lock.json": {
-      "sha256": "131d1a52e85b314bdb596aee5fe7fbaeb9e5e9e7a3bdfcf9571f3087cb01b932",
+      "sha256": "ce2187f232a8d4c6eb0ff519ec1c164a6584618592f4fcaf9497b46634550779",
       "mode": "100644"
     },
     "docs/layer-mathesis/harness/profiles/mathlib/lake-manifest.json": {
@@ -184,7 +184,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/harness/stages.json": {
-      "sha256": "073f5cc9c0cde797595eb7ed5358bbda8090188dd5bde06647d3026312c7c885",
+      "sha256": "e5d51405828d53b4ca3ed20159ba710a5194b76ebdb3dbf849605f6cfbfdc2dc",
       "mode": "100644"
     },
     "docs/layer-mathesis/harness/workflows/paper-proof.yml": {

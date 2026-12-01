@@ -1,10 +1,36 @@
 {
   "schema": "mathesis.paper-harness-stages.v1",
   "registry": "lean/targets.json",
+  "source_preparation": {
+    "authority": "mathesis-papers/catalog paper-pipeline",
+    "reference_revision": "cabfee7a8cbf617f676ee9477f52ad83d149b606",
+    "instructions": "https://github.com/mathesis-papers/catalog/blob/cabfee7a8cbf617f676ee9477f52ad83d149b606/docs/PAPER_PIPELINE.md",
+    "runtime": "separately supplied mathesis-catalog-control and MATHESIS_PROOF_HARNESS_BINARY",
+    "input_schema": "mathesis.whole-paper-input.v1",
+    "contract": "https://github.com/mathesis-papers/catalog/blob/cabfee7a8cbf617f676ee9477f52ad83d149b606/contracts/whole-paper-v2.schema.json",
+    "resources_schema": "mathesis.whole-paper-resources.v2",
+    "proposal_schema": "mathesis.whole-paper-decomposition.v2",
+    "audit_schema": "mathesis.whole-paper-audit.v2",
+    "handoff_schema": "mathesis.whole-paper-handoff.v2",
+    "commands": {
+      "resources": ["mathesis-catalog-control", "paper-pipeline", "resources", "--whole-paper"],
+      "plan": ["mathesis-catalog-control", "paper-pipeline", "plan", "--input", "WHOLE_INPUT.json", "--paper-repository", "PAPER_ROOT"],
+      "run": ["mathesis-catalog-control", "paper-pipeline", "run", "--input", "WHOLE_INPUT.json", "--paper-repository", "PAPER_ROOT", "--workspace", "RUN_WORKSPACE", "--root", "CATALOG_ROOT", "--provider", "PROVIDER", "--apply"],
+      "rehearsal": ["mathesis-catalog-control", "paper-pipeline", "run", "--input", "WHOLE_INPUT.json", "--paper-repository", "PAPER_ROOT", "--workspace", "RUN_WORKSPACE", "--rehearsal"],
+      "status": ["mathesis-catalog-control", "paper-pipeline", "status", "--key", "WHOLE_RUN_KEY", "--workspace", "RUN_WORKSPACE", "--root", "CATALOG_ROOT"],
+      "resume": ["mathesis-catalog-control", "paper-pipeline", "resume", "--key", "WHOLE_RUN_KEY", "--paper-repository", "PAPER_ROOT", "--workspace", "RUN_WORKSPACE", "--root", "CATALOG_ROOT", "--apply"]
+    },
+    "execution": "Plan/resources are read-only. Live run/resume use the catalog's existing credentials, configuration and admitted provider. Rehearsal is isolated; use --rehearsal instead of --root/--apply for its status/resume.",
+    "ordering": "Separate whole-source audit, then one supported candidate at a time in prerequisite order; resume the original key.",
+    "candidate_fields": ["definitions", "domains", "quantifiers", "assumptions", "conclusions", "boundaries", "nonvacuity", "why_useful"],
+    "grants_credit": false
+  },
   "stages": [
     {"id":"workspace-installed","authority":"mathesis-layer","command":["bash","docs/layer-mathesis/mathesis","harness-setup","--repository","OWNER/REPO"],"outputs":["lean/environment/",".github/workflows/paper-proof.yml",".github/workflows/paper-publish.yml"],"grants_credit":false},
-    {"id":"source-proposed","authority":"paper-owner/core-source-preparation","schema":"mathesis.paper-target-proposal.v1","outputs":["lean/preparation/ID/proposal.json","lean/targets/ID/Target.lean"],"grants_credit":false},
-    {"id":"independently-audited","authority":"separate-source-review-operation","schema":"mathesis.paper-target-audit.v1","outputs":["lean/preparation/ID/audit.json"],"grants_credit":false},
+    {"id":"whole-source-inventoried","authority":"mathesis-papers/catalog paper-pipeline","via":"source_preparation.commands.run","schema":"mathesis.whole-paper-decomposition.v2","outputs":["whole-paper/KEY/plan.json","paper-sources/OP_KEY/whole-paper-proposal.json"],"grants_credit":false},
+    {"id":"whole-source-audited","authority":"separate-whole-source-review-operation","via":"source_preparation.commands.run","schemas":["mathesis.whole-paper-audit.v2","mathesis.whole-paper-handoff.v2"],"outputs":["paper-sources/OP_KEY/whole-paper-audit.json","whole-paper/KEY/handoff.json"],"grants_credit":false},
+    {"id":"source-proposed","authority":"mathesis-papers/catalog paper-pipeline","via":"source_preparation.commands.run","schema":"mathesis.paper-target-proposal.v1","outputs":["lean/preparation/ID/proposal.json","lean/targets/ID/Target.lean"],"grants_credit":false},
+    {"id":"independently-audited","authority":"separate-source-review-operation","via":"source_preparation.commands.run","schema":"mathesis.paper-target-audit.v1","outputs":["lean/preparation/ID/audit.json"],"grants_credit":false},
     {"id":"source-audit-checked","authority":"mathesis-proof-harness","command":["paper-source-review","REPO","REVISION","ID"],"grants_credit":false},
     {"id":"target-extracted","authority":"mathesis-proof-harness","command":["paper-targets","REPO","REVISION","ABSENT_OUTPUT"],"grants_credit":false},
     {"id":"pinned-elaborated","authority":"mathesis-proof-harness","command":["paper-elaborate","TARGET_OUTPUT","PINNED_WORKSPACE","OUTPUT/elaboration.json"],"schema":"mathesis.target-elaboration.v1","grants_credit":false},
