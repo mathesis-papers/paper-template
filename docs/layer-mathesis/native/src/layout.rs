@@ -304,6 +304,7 @@ pub fn review_issues(root: &Path, mapping: &Value) -> Result<Vec<Issue>> {
 pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
     let rules = layer.rules()?;
     let (entries, roots, metadata) = machinery(root)?;
+    let local_paths = strings(&rules["local_only"])?;
     let selected = root.join("paper.json").exists();
     // The installed registry owns the standalone proof layout. Its presence is
     // not catalog selection, target admission or proof validation.
@@ -581,7 +582,13 @@ pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
             }
             _ if machine
                 || proof_directory
-                || (m.is_dir() && entries.iter().any(|n| n.starts_with(&(name.clone() + "/")))) =>
+                || (m.is_dir() && {
+                    let prefix = format!("{name}/");
+                    entries
+                        .iter()
+                        .chain(&local_paths)
+                        .any(|path| path.starts_with(&prefix))
+                }) =>
             {
                 ()
             }

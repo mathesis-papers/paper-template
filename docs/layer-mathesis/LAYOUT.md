@@ -24,6 +24,9 @@ See [the contribution guide](CONTRIBUTE.md).
 
 No other root entry is allowed. Git administrative data and ignored local
 build/dependency directories are working files, not a fifth committed zone.
+The root Chrono Harness setup writes an ignored PR binding and local tool
+selection. Their parent directories are traversed so unregistered siblings
+and tracked copies still go through the layout check.
 The checker inspects tracked files **and unignored new files**, including files
 that are tracked despite an ignore rule. It rejects unknown empty directories
 too. A repository without `paper.json` has no selected catalog paper: no paper
@@ -133,7 +136,7 @@ The checker reads this JSON block; do not duplicate these lists in code.
   "forbidden_directories": ["docs/project", "validation", "evidence", "artifacts", "logs", "handoffs", "run-records", "__pycache__"],
   "forbidden_filenames": ["*.log", "*.jsonl", "*.pyc", "*.tmp", "*.bak", "*.template-new", "*handoff*", "validation-*", "validation_*", "validation.*", "evidence-*", "evidence_*", "evidence.*", "run-record*", "run_record*", "one-off*", "one_off*", "prepare-*.py", "audit-*.py"],
   "built_suffixes": [".pdf", ".epub", ".pptx", ".mp4", ".mov", ".zip", ".tar", ".gz", ".tgz", ".aux", ".toc", ".synctex"],
-  "local_only": ["build", "_site", ".cache", ".venv", "node_modules", "__pycache__", ".DS_Store", "theme/generated", "theme/slides/styles/backdrop.jpg", "theme/slides/styles/backdrop.json"],
+  "local_only": ["build", "_site", ".cache", ".venv", "node_modules", "__pycache__", ".DS_Store", ".chrono-harness/pr.json", ".chrono-harness/state/tool-selection/versions.toml", "theme/generated", "theme/slides/styles/backdrop.jpg", "theme/slides/styles/backdrop.json"],
   "size_limit": 2097152
 }
 ```
