@@ -1,5 +1,11 @@
 # Mathesis layer changelog
 
+## [0.8.2] - 2026-12-01
+
+- Make browser editing the primary bilingual paper-proof contribution route. Keep local workspace preparation optional and link to the central pinned CLI setup, including full-path invocation when the binary is absent from `PATH`.
+- Scope API attempt guidance to platform targets. Document publisher-owned root-guide refresh when adopting paper proof support; layer updates preserve frozen catalog inputs and proof CI.
+- Ship the guide through the existing independent layer manifest/update contract. No migration is needed; the native runtime and paper-owned targets, proofs, checks and receipts retain their existing behavior. The published `mathesis-0.8.1` tag remains unchanged.
+
 ## 0.8.1
 
 - Opt selected papers into paper-owned Lean proof support through the Mathesis Rust proof harness. Add bilingual contribution guidance and an optional proof-target panel on the book landing page.

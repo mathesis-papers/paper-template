@@ -446,7 +446,7 @@ fn ordinary_layer_update_runs_native_migration_and_preserves_paper_bytes() {
     let text = fs::read_to_string(&cfg).unwrap();
     fs::write(
         &cfg,
-        text.replace("version = \"0.8.1\"", "version = \"0.7.6\""),
+        text.replace("version = \"0.8.2\"", "version = \"0.7.6\""),
     )
     .unwrap();
     let mut base = json(&root.join("template.d/mathesis.manifest.json")).unwrap();
@@ -532,7 +532,7 @@ fn ordinary_layer_update_runs_native_migration_and_preserves_paper_bytes() {
     command_ok(result);
     assert_eq!(
         paper::config(&root.join("template.d/mathesis.toml")).unwrap()["template"]["version"],
-        "0.8.1"
+        "0.8.2"
     );
     assert_eq!(
         paper::config(&site).unwrap()["site"]["post_build"],

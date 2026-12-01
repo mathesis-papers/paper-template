@@ -1,7 +1,7 @@
 {
   "schema": "trureturing-books.template-manifest.v1",
   "template": "mathesis",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "files": {
     ".github/workflows/layer-mathesis-check.yml": {
       "sha256": "380339c8e50fdde10d61901ee65e557436c0d44642e0ccb34c038575f9b36374",
@@ -12,11 +12,11 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/CHANGELOG.md": {
-      "sha256": "e137825c2a554e06ea7f430a1e3df86e94d8078c53063a90ae8e087ca23647f9",
+      "sha256": "34124b62a0c6df3907f7703791b91e6d57cf312f2eece3b9cc829767057b3e70",
       "mode": "100644"
     },
     "docs/layer-mathesis/CONTRIBUTE.md": {
-      "sha256": "2099fea9e93a58a6903d0b1378713649e5b3141d940d53566787a3444be625e4",
+      "sha256": "3d058ecea368135771cb0af9a3497e906daf96699704eb6edb851da217a6589c",
       "mode": "100644"
     },
     "docs/layer-mathesis/LAYOUT.md": {
@@ -164,7 +164,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/tests/upstream.rs": {
-      "sha256": "f3d2637cdcdeac77a2c0f632dfe4aed0f044439105984f0a666fbba0df92fc87",
+      "sha256": "689132d095a4257fc5c99056ec229d0d09bb0ce6f83da2ea2163fa51a81c2e23",
       "mode": "100644"
     },
     "docs/layer-mathesis/site-hook.json": {
