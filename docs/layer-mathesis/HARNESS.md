@@ -35,6 +35,24 @@ files cause setup to stop before writing the overlay. Reruns preserve registry
 targets, authored proofs, source records and receipts; policy upgrades require
 owner maintenance. An installed empty registry is only installation success.
 
+If that exact clean checkout already supplied a built checker, also pass
+`--checker-binary /absolute/path/to/mathesis-proof-harness` before the delegated
+`paper-…` command. This explicitly trusts the caller's tool binary; the checkout
+must still match the locked revision, and both paths must be outside the paper.
+Setup still compares its exported environment and workflows to the locked assets.
+This mode performs no Cargo build, download or toolchain installation. Ordinary
+builds honor `CARGO_TARGET_DIR`; without it they use the paper's `.cache/`.
+For example, from the paper root:
+
+```sh
+bash docs/layer-mathesis/mathesis harness-setup --repository OWNER/PAPER \
+  --checker-source /absolute/path/to/exact-clean-core \
+  --checker-binary /absolute/path/to/mathesis-proof-harness
+bash docs/layer-mathesis/mathesis harness \
+  --checker-source /absolute/path/to/exact-clean-core \
+  --checker-binary /absolute/path/to/mathesis-proof-harness paper-prepare . TARGET_ID
+```
+
 ## From the manuscript to a public target
 
 The [machine-readable stages](harness/stages.json) name the actual authorities,

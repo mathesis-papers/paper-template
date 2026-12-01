@@ -35,12 +35,20 @@ pub fn lock(layer: &Layer) -> Result<Value> {
 
 /// A supplied checkout is a tools checkout, never the candidate paper tree.
 /// Builds use the existing core package and Cargo.lock, without a local Lean build.
-pub fn binary(layer: &Layer, root: &Path, source: Option<&Path>) -> Result<PathBuf> {
+pub fn binary(
+    layer: &Layer,
+    root: &Path,
+    source: Option<&Path>,
+    supplied_binary: Option<&Path>,
+) -> Result<PathBuf> {
     let lock = lock(layer)?;
     let core = &lock["core"];
     let revision = string(&core["revision"])?;
     let cache = safe(root, &format!(".cache/mathesis-paper-harness/{revision}"))?;
-    fs::create_dir_all(&cache)?;
+    require(
+        supplied_binary.is_none() || source.is_some(),
+        "a prebuilt checker requires its exact clean --checker-source checkout",
+    )?;
     let source = if let Some(source) = source {
         let source = source.canonicalize()?;
         require(
@@ -66,6 +74,7 @@ pub fn binary(layer: &Layer, root: &Path, source: Option<&Path>) -> Result<PathB
         )?;
         source
     } else {
+        fs::create_dir_all(&cache)?;
         let source = cache.join("source");
         if !source.exists() {
             let scratch = tempfile::tempdir_in(&cache)?;
@@ -100,7 +109,22 @@ pub fn binary(layer: &Layer, root: &Path, source: Option<&Path>) -> Result<PathB
         }
         source
     };
-    let target = cache.join("target");
+    if let Some(binary) = supplied_binary {
+        let binary = binary.canonicalize()?;
+        require(
+            !binary.starts_with(root) && binary.is_file(),
+            "prebuilt checker must be an ordinary tools file outside the paper repository",
+        )?;
+        return Ok(binary);
+    }
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| cache.join("target"));
+    let target = if target.is_absolute() {
+        target
+    } else {
+        std::env::current_dir()?.join(target)
+    };
     let toolchain = string(&core["rust_toolchain"])?;
     let installed = run(Command::new("rustup").args(["toolchain", "list"]))?;
     if !String::from_utf8_lossy(&installed.stdout)
@@ -285,12 +309,13 @@ pub fn setup(
     layer: &Layer,
     root: &Path,
     source: Option<&Path>,
+    supplied_binary: Option<&Path>,
     repository: &str,
     branch: &str,
     profile: &str,
     auto_merge: bool,
 ) -> Result<Value> {
-    let checker = binary(layer, root, source)?;
+    let checker = binary(layer, root, source, supplied_binary)?;
     install_with(
         layer, root, &checker, repository, branch, profile, auto_merge,
     )

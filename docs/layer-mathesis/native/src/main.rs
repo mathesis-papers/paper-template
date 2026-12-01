@@ -33,6 +33,9 @@ enum Commands {
         profile: String,
         #[arg(long)]
         checker_source: Option<PathBuf>,
+        /// Reuse a caller-built tool from the exact clean checker source.
+        #[arg(long, requires = "checker_source")]
+        checker_binary: Option<PathBuf>,
         #[arg(long)]
         auto_merge: bool,
     },
@@ -41,6 +44,9 @@ enum Commands {
     Harness {
         #[arg(long)]
         checker_source: Option<PathBuf>,
+        /// Reuse a caller-built tool from the exact clean checker source.
+        #[arg(long, requires = "checker_source")]
+        checker_binary: Option<PathBuf>,
         #[arg(required = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -137,12 +143,14 @@ fn execute(cli: Cli) -> Result<()> {
             branch,
             profile,
             checker_source,
+            checker_binary,
             auto_merge,
         } => {
             let result = harness::setup(
                 &layer,
                 &root,
                 checker_source.as_deref(),
+                checker_binary.as_deref(),
                 &repository,
                 &branch,
                 &profile,
@@ -152,13 +160,19 @@ fn execute(cli: Cli) -> Result<()> {
         }
         Commands::Harness {
             checker_source,
+            checker_binary,
             args,
         } => {
             require(
                 args.first().is_some_and(|a| a.starts_with("paper-")),
                 "use the core paper commands",
             )?;
-            let checker = harness::binary(&layer, &root, checker_source.as_deref())?;
+            let checker = harness::binary(
+                &layer,
+                &root,
+                checker_source.as_deref(),
+                checker_binary.as_deref(),
+            )?;
             let output = run(std::process::Command::new(checker)
                 .args(args)
                 .current_dir(&root))?;

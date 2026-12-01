@@ -110,6 +110,27 @@ fn asset_lock_is_complete_and_stages_have_one_existing_authority() {
     );
 }
 #[test]
+fn prebuilt_checker_requires_exact_external_source_before_execution() {
+    let root = tempfile::tempdir().unwrap();
+    let untrusted_binary = root.path().join("must-not-run");
+    write(&untrusted_binary, "not an executable").unwrap();
+    let error = harness::binary(&layer(), root.path(), None, Some(&untrusted_binary))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("requires its exact clean --checker-source"));
+    let canonical_root = root.path().canonicalize().unwrap();
+    let error = harness::binary(
+        &layer(),
+        &canonical_root,
+        Some(&canonical_root),
+        Some(&untrusted_binary),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("source must be outside"));
+    assert!(!root.path().join(".cache").exists());
+}
+#[test]
 fn real_core_setup_exports_both_profiles_preserves_authored_work_and_refuses_conflicts() {
     let Some(checker) = checker() else {
         return;
@@ -181,13 +202,16 @@ fn real_core_setup_exports_both_profiles_preserves_authored_work_and_refuses_con
 /// Strict native proposal/audit wire data for this synthetic identity. These
 /// annotations are test input; the layer implements no competing validator.
 fn fixture(checker: &Path) -> (tempfile::TempDir, String) {
+    fixture_profile(checker, "mathlib")
+}
+fn fixture_profile(checker: &Path, profile: &str) -> (tempfile::TempDir, String) {
     let root = tempfile::tempdir().unwrap();
     let repo = root.path();
     git(repo, &["init", "-q", "--initial-branch=main"]);
     let source = demo("Source.md");
     write(&repo.join("source.md"), &source).unwrap();
     let source_revision = commit(repo);
-    harness::install_with(&layer(), repo, checker, REPO, "main", "mathlib", false).unwrap();
+    harness::install_with(&layer(), repo, checker, REPO, "main", profile, false).unwrap();
     let lean = demo("Target.lean");
     let source_binding = v!({"revision":source_revision,"path":"source.md","sha256":hash(source.as_bytes()),"locator":"Complete non-credit binomial smoke statement","authors":["Synthetic engineering fixture"],"prior_credit":"Classical binomial identity; synthetic protocol example, no research or contribution credit"});
     let scope = v!({"source_sha256":hash(source.as_bytes()),"target_digest":hash(lean.as_bytes()),"preparer":"synthetic-fixture-author","reviewer":"synthetic-fixture-audit",
@@ -311,6 +335,11 @@ fn real_core_plans_exact_demo_and_rejects_proof_with_target_tampering() {
         !rejected.status.success(),
         "target + proof edit must not receive a proof plan"
     );
+    let reason = String::from_utf8_lossy(&rejected.stderr);
+    assert!(
+        reason.contains("proof changes are outside the allowed project"),
+        "{reason}"
+    );
     assert!(!scratch.path().join("tampered.json").exists());
 }
 
@@ -343,6 +372,73 @@ fn real_core_target_maintenance_is_not_a_proof_and_stale_digest_cannot_elaborate
         !extraction.status.success(),
         "maintenance still must bind its exact recorded proposition"
     );
+    let reason = String::from_utf8_lossy(&extraction.stderr);
+    assert!(
+        reason.contains("Lean target differs from its recorded digest"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn real_core_prepares_editable_helpers_and_plans_optional_library_imports() {
+    let Some(checker) = checker() else {
+        return;
+    };
+    for profile in ["mathlib", "trureturing"] {
+        let (root, base) = fixture_profile(&checker, profile);
+        let prepare = || {
+            Command::new(&checker)
+                .args(["paper-prepare"])
+                .arg(root.path())
+                .arg(ID)
+                .output()
+                .unwrap()
+        };
+        ok(prepare());
+        let helper = root
+            .path()
+            .join(format!("lean/proofs/{ID}/Modules/Helpers/Bounds.lean"));
+        let module = if profile == "trureturing" {
+            fs::read_to_string(root.path().join("lean/environment/library-module.txt")).unwrap()
+        } else {
+            "Mathlib\n".into()
+        };
+        let helper_text = format!("import {}\n", module.trim());
+        write(&helper, &helper_text).unwrap();
+        let solution = format!("import Helpers.Bounds\n{}", demo("Solution.lean"));
+        let proof = root.path().join(format!("lean/proofs/{ID}/Solution.lean"));
+        write(&proof, &solution).unwrap();
+        ok(prepare());
+        let workspace = root.path().join(format!("lean/.proof-work/{ID}"));
+        assert_eq!(
+            workspace.join("Solution.lean").canonicalize().unwrap(),
+            proof.canonicalize().unwrap()
+        );
+        assert_eq!(
+            workspace
+                .join("Helpers/Bounds.lean")
+                .canonicalize()
+                .unwrap(),
+            helper.canonicalize().unwrap()
+        );
+        assert_eq!(fs::read_to_string(&proof).unwrap(), solution);
+        assert_eq!(fs::read_to_string(&helper).unwrap(), helper_text);
+        commit(root.path());
+        let output = tempfile::tempdir().unwrap();
+        let plan_path = output.path().join("plan.json");
+        ok(plan(&checker, root.path(), &base, &plan_path));
+        let actual = json(&plan_path).unwrap();
+        assert_eq!(actual["maintenance"], false);
+        assert_eq!(
+            actual["shards"][0]["verification"]["modules"]["Helpers.Bounds"],
+            helper_text
+        );
+        assert_eq!(actual["shards"][0]["verification"]["solution"], solution);
+        assert_eq!(
+            actual["shards"][0]["environment"]["libraries"].is_array(),
+            profile == "trureturing"
+        );
+    }
 }
 
 #[test]

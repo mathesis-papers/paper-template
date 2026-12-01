@@ -20,7 +20,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/HARNESS.md": {
-      "sha256": "e06926d5a987ec26935e3f6eb72adc30be22a506f78c0c65eb95c345f9b50ae8",
+      "sha256": "48b2e3460407c051bfe458843e854a77d30b260c09aa0668c5701bd5e158c82b",
       "mode": "100644"
     },
     "docs/layer-mathesis/LAYOUT.md": {
@@ -232,7 +232,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/harness.rs": {
-      "sha256": "79679aa23d08e0fdb4e6d5e43325676e3ab0a1c88fbccc99e3ba204a5c070e12",
+      "sha256": "0a69f74b49bea2bcd51b536264384ac034e75dae70f5f979ddedddbeeb140de0",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/history.rs": {
@@ -248,7 +248,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/main.rs": {
-      "sha256": "15604c39eb611b4faeac3a0ab0e2459853039bc88fcdf1da15b6fc0580ce34ee",
+      "sha256": "87b6a3e166739106f49ad2222206feac4ece3e725ca79ba7b230f6f233f4d4bb",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/media.rs": {
@@ -288,7 +288,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/tests/harness_assets.rs": {
-      "sha256": "fb837a8849518ebd2c53d814d0a3e4f76a9bdadb6e9fce64d1e2b6c11d0f7291",
+      "sha256": "3d446fbc47b1dd435720431bdc741a67b913c2e7822b8caccc5e061db3a442bf",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/tests/site_media.rs": {
