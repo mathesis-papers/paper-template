@@ -488,6 +488,20 @@ fn gid_grammar_preserves_lean_escaped_names() {
     }
 }
 #[test]
+fn unselected_front_and_film_migration_preserve_the_host_readme() {
+    let t = fixture();
+    let root = t.path();
+    fs::remove_file(root.join("paper.json")).unwrap();
+    // Even a pre-existing book mapping does not select a catalog paper.
+    let readme = b"# Standalone proof project\r\n\r\nOwner instructions.\r\n";
+    put(root, "README.md", readme);
+    migration::migrate(&layer(), root, "0.6.0").unwrap();
+    assert_eq!(fs::read(root.join("README.md")).unwrap(), readme);
+    paper::front(root).unwrap();
+    assert_eq!(fs::read(root.join("README.md")).unwrap(), readme);
+}
+
+#[test]
 fn old_hooks_upgrade_with_toml_structure_and_preserve_customization() {
     let t = fixture();
     let legacy: Value = serde_json::from_str(include_str!("../legacy-site-hooks.json")).unwrap();

@@ -24,6 +24,15 @@ source correspondence or proofs. An empty registry remains `research_ready: fals
 Catalog selection still requires the publisher's paper record, and
 `check --complete` still rejects a workspace without a selected paper.
 
+The installed [Mathesis consistency workflow](../../.github/workflows/layer-mathesis-check.yml)
+builds `docs/layer-mathesis/native/Cargo.toml` with `cargo build --locked --jobs 1`
+and runs `mathesis check --layout-only` on a standalone host. All tracked paths
+go through the layout rules, including new and moved files. With a selected
+paper it runs `mathesis check` and `./tbook check` for the record and the book.
+The source repository runs the template regression suites and checks the layer
+release inventory. Each opted-in host's installed `paper-proof.yml` verifies
+proof submissions using its fixed core and admitted target.
+
 When the launcher bootstraps repository-private Rust, later wrapper calls restore
 that same `.cache/mathesis-rust/` environment automatically, including calls that
 reuse a cached or supplied layer binary. The parent shell needs no PATH or

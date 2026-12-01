@@ -253,15 +253,14 @@ pub fn front_bytes(root: &Path) -> Result<Vec<u8>> {
 }
 pub fn front(root: &Path) -> Result<()> {
     if !root.join("paper.json").exists() {
-        write(&safe(root, "README.md")?, format!("# Mathesis paper template\n\nOne repository for one exact Mathesis paper version. This template has no selected paper or public books. The pinned upstream examples remain in `books/` for local reference and are hidden from every publication command.\n\nProof support is opt-in for each paper. [Contribute a proof or enable proof CI · 提交证明或启用证明 CI]({}).\n\nThe upstream books template supplies the machinery. The Mathesis layer supplies the native publisher adapter and the [enforced four-zone layout](docs/layer-mathesis/LAYOUT.md).\n\nUse [the publisher pipeline](docs/layer-mathesis/PIPELINE.md) to import a public projection with `bash docs/layer-mathesis/mathesis fill`. It creates the paper record, one bilingual content skeleton and a generated paper README. Upgrade with `tbook template update` and keep preparation run records outside the repository.\n", proof::GUIDE))?;
-    } else {
-        let manifest = json(&root.join(".mathesis/generated.json"))?;
-        require(
-            hash(&catalog_bytes(root, "README.md")?) == string(&manifest["sha256"]["README.md"])?,
-            "README.md: catalog prefix hash mismatch; publisher repair required",
-        )?;
-        write(&safe(root, "README.md")?, front_bytes(root)?)?;
+        return Ok(());
     }
+    let manifest = json(&root.join(".mathesis/generated.json"))?;
+    require(
+        hash(&catalog_bytes(root, "README.md")?) == string(&manifest["sha256"]["README.md"])?,
+        "README.md: catalog prefix hash mismatch; publisher repair required",
+    )?;
+    write(&safe(root, "README.md")?, front_bytes(root)?)?;
     println!("Generated README.md repository front");
     Ok(())
 }

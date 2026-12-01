@@ -446,7 +446,10 @@ fn ordinary_layer_update_runs_native_migration_and_preserves_paper_bytes() {
     let text = fs::read_to_string(&cfg).unwrap();
     fs::write(
         &cfg,
-        text.replace("version = \"0.8.5\"", "version = \"0.7.6\""),
+        text.replace(
+            concat!("version = \"", env!("CARGO_PKG_VERSION"), "\""),
+            "version = \"0.7.6\"",
+        ),
     )
     .unwrap();
     let mut base = json(&root.join("template.d/mathesis.manifest.json")).unwrap();
@@ -505,7 +508,11 @@ fn ordinary_layer_update_runs_native_migration_and_preserves_paper_bytes() {
             &source.path().join("skills").join(name),
         );
     }
-    for name in ["layer-mathesis-check.yml", "layer-mathesis-zenodo.yml"] {
+    for name in [
+        "layer-mathesis-check.yml",
+        "layer-mathesis-kernel-acceptance.yml",
+        "layer-mathesis-zenodo.yml",
+    ] {
         put(
             source.path(),
             &format!(".github/workflows/{name}"),
@@ -532,7 +539,7 @@ fn ordinary_layer_update_runs_native_migration_and_preserves_paper_bytes() {
     command_ok(result);
     assert_eq!(
         paper::config(&root.join("template.d/mathesis.toml")).unwrap()["template"]["version"],
-        "0.8.5"
+        env!("CARGO_PKG_VERSION")
     );
     assert_eq!(
         paper::config(&site).unwrap()["site"]["post_build"],

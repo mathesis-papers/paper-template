@@ -33,6 +33,7 @@ books repository can instead install the layer:
 For the published layer use `--to mathesis-<version>` instead of `main`, or omit `--to` to
 select the newest stable layer release. A plain directory source takes its
 working tree; a git source reads a committed ref.
+The host owns its README until the publisher fills a selected catalog paper.
 
 Run the publisher adapter with explicit paper slug and titles. These are
 parameters supplied by the publisher, not placeholders to edit by hand:
@@ -50,8 +51,8 @@ bash docs/layer-mathesis/mathesis check
 `fill` verifies the existing generated manifest, imports every frozen record path
 and the manifest byte-for-byte, fills `site.toml` and `books/<slug>/book.toml`
 from `skeleton/*.in`, and creates only title headings and SUMMARYs in `zh` and
-`en`. Authors, licence, date and version come from `paper.json`. Upstream example
-books move to an external archive and are removed from the repository. The
+`en`. Authors, licence, date and version come from `paper.json`. The two supported
+upstream reference books stay in `books/` and are hidden from publication. The
 generated README preserves the hashed catalog prefix and appends the repository
 guide. See [the enforced layout](LAYOUT.md). The Chinese title
 must come from the publisher's selected metadata; if no translation is supplied,
