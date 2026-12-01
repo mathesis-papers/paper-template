@@ -11,5 +11,6 @@ paths = [
   "skills/layer-mathesis-paper-media/",
   "skills/layer-mathesis-paper-sync/",
   ".github/workflows/layer-mathesis-check.yml",
+  ".github/workflows/layer-mathesis-kernel-acceptance.yml",
   ".github/workflows/layer-mathesis-zenodo.yml",
 ]
