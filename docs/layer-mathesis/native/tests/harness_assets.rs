@@ -89,6 +89,35 @@ fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         })
         .collect()
 }
+// Write original command output before asserting, including on a failed run.
+// These are engineering artifacts, never publication or credit receipts.
+fn output_directory(case: &str) -> (tempfile::TempDir, PathBuf) {
+    let temporary = tempfile::tempdir().unwrap();
+    let directory = std::env::var_os("MATHESIS_TEST_HARNESS_EVIDENCE")
+        .map(|root| PathBuf::from(root).join(case))
+        .unwrap_or_else(|| temporary.path().to_owned());
+    fs::create_dir_all(&directory).unwrap();
+    (temporary, directory)
+}
+fn record_command(directory: &Path, name: &str, output: &Output) {
+    fs::write(directory.join(format!("{name}.stdout.log")), &output.stdout).unwrap();
+    fs::write(directory.join(format!("{name}.stderr.log")), &output.stderr).unwrap();
+    write_json(
+        &directory.join(format!("{name}.status.json")),
+        &v!({"success":output.status.success(),"exit_code":output.status.code()}),
+    )
+    .unwrap();
+}
+fn preserve_fixture(repo: &Path, directory: &Path) {
+    for path in entries(repo).unwrap() {
+        let name = path.strip_prefix(repo).unwrap();
+        if path.is_file() && !name.starts_with(".git") {
+            let destination = directory.join("fixture").join(name);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::copy(path, destination).unwrap();
+        }
+    }
+}
 #[test]
 fn asset_lock_is_complete_and_stages_have_one_existing_authority() {
     let layer = layer();
@@ -407,16 +436,18 @@ fn real_core_plans_exact_demo_and_rejects_proof_with_target_tampering() {
         fs::read(root.path().join("lean/targets.json")).unwrap(),
         registry_bytes
     );
-    let scratch = tempfile::tempdir().unwrap();
+    let (_scratch, output) = output_directory("target-and-proof-tamper");
     write(
         &root.path().join(format!("lean/proofs/{ID}/Solution.lean")),
         demo("Solution.lean"),
     )
     .unwrap();
     commit(root.path());
-    let output = scratch.path().join("plan.json");
-    ok(plan(&checker, root.path(), &base, &output));
-    let exact = json(&output).unwrap();
+    let plan_path = output.join("plan.json");
+    let planned = plan(&checker, root.path(), &base, &plan_path);
+    record_command(&output, "paper-plan", &planned);
+    ok(planned);
+    let exact = json(&plan_path).unwrap();
     assert_eq!(exact["maintenance"], false);
     assert_eq!(
         exact["shards"][0]["verification"]["target"],
@@ -426,18 +457,41 @@ fn real_core_plans_exact_demo_and_rejects_proof_with_target_tampering() {
         exact["shards"][0]["verification"]["solution"],
         demo("Solution.lean")
     );
+    // The Linux acceptance workflow builds the unchanged core Dockerfile from
+    // this actual generated fixture, through the core's foundation exporter.
+    if let Some(foundation) = std::env::var_os("MATHESIS_TEST_HARNESS_FOUNDATION") {
+        let foundation = PathBuf::from(foundation);
+        let exported = Command::new(&checker)
+            .arg("paper-foundation")
+            .arg(root.path())
+            .arg(&base)
+            .arg(&foundation)
+            .output()
+            .unwrap();
+        record_command(&output, "paper-foundation", &exported);
+        ok(exported);
+        for name in ["lean-toolchain", "lakefile.toml", "lake-manifest.json"] {
+            assert_eq!(
+                fs::read(foundation.join("environment").join(name)).unwrap(),
+                fs::read(
+                    harness::assets(&layer())
+                        .join("profiles/mathlib")
+                        .join(name)
+                )
+                .unwrap()
+            );
+        }
+        assert!(!foundation.join("mathlib").exists());
+    }
     write(
         &root.path().join(format!("lean/targets/{ID}/Target.lean")),
         demo("TamperedTarget.lean"),
     )
     .unwrap();
     commit(root.path());
-    let rejected = plan(
-        &checker,
-        root.path(),
-        &base,
-        &scratch.path().join("tampered.json"),
-    );
+    preserve_fixture(root.path(), &output);
+    let rejected = plan(&checker, root.path(), &base, &output.join("tampered.json"));
+    record_command(&output, "tampered-paper-plan", &rejected);
     assert!(
         !rejected.status.success(),
         "target + proof edit must not receive a proof plan"
@@ -447,7 +501,7 @@ fn real_core_plans_exact_demo_and_rejects_proof_with_target_tampering() {
         reason.contains("proof changes are outside the allowed project"),
         "{reason}"
     );
-    assert!(!scratch.path().join("tampered.json").exists());
+    assert!(!output.join("tampered.json").exists());
 }
 
 #[test]
@@ -576,10 +630,22 @@ fn demo_kernel_accepts_exact_proof_and_rejects_wrong_statement() {
         )
         .unwrap();
         commit(root.path());
-        let output = tempfile::tempdir().unwrap();
-        let plan_path = output.path().join("plan.json");
-        ok(plan(&checker, root.path(), &base, &plan_path));
-        let receipt_path = output.path().join("receipt.json");
+        let (_scratch, output) =
+            output_directory(if accepted { "exact" } else { "wrong-statement" });
+        preserve_fixture(root.path(), &output);
+        let plan_path = output.join("plan.json");
+        let planned = plan(&checker, root.path(), &base, &plan_path);
+        record_command(&output, "paper-plan", &planned);
+        ok(planned);
+        let exact = json(&plan_path).unwrap();
+        assert_eq!(exact["maintenance"], false);
+        assert_eq!(exact["shards"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            exact["shards"][0]["verification"]["target"],
+            demo("Target.lean")
+        );
+        assert_eq!(exact["shards"][0]["verification"]["solution"], demo(name));
+        let receipt_path = output.join("receipt.json");
         let verification = Command::new(&checker)
             .arg("paper-verify")
             .arg(&plan_path)
@@ -587,6 +653,7 @@ fn demo_kernel_accepts_exact_proof_and_rejects_wrong_statement() {
             .arg(&receipt_path)
             .output()
             .unwrap();
+        record_command(&output, "paper-verify", &verification);
         let receipt = json(&receipt_path).unwrap();
         assert_eq!(
             verification.status.success(),
@@ -599,29 +666,57 @@ fn demo_kernel_accepts_exact_proof_and_rejects_wrong_statement() {
             receipt["receipt"]["verdict"],
             if accepted { "proved" } else { "rejected" }
         );
+        let aggregate = Command::new(&checker)
+            .arg("paper-aggregate")
+            .arg(&plan_path)
+            .arg(&receipt_path)
+            .output()
+            .unwrap();
+        record_command(&output, "paper-aggregate", &aggregate);
         if accepted {
-            assert!(
-                receipt["comparison"].is_object(),
-                "real kernel evidence required"
-            );
-            assert!(output.path().join("kernel.log").is_file());
-            let aggregate = Command::new(&checker)
-                .arg("paper-aggregate")
-                .arg(&plan_path)
-                .arg(&receipt_path)
-                .output()
-                .unwrap();
-            assert_eq!(ok(aggregate).trim(), "proved");
-        }
-        if let Some(evidence) = std::env::var_os("MATHESIS_TEST_HARNESS_EVIDENCE") {
-            let dir =
-                PathBuf::from(evidence).join(if accepted { "exact" } else { "wrong-statement" });
-            fs::create_dir_all(&dir).unwrap();
-            for path in entries(output.path()).unwrap() {
-                if path.is_file() {
-                    fs::copy(&path, dir.join(path.file_name().unwrap())).unwrap();
-                }
+            let comparison = &receipt["comparison"];
+            assert_eq!(comparison["backend"], "lean-lake-comparator.v1");
+            for flag in ["sandboxed", "lean_kernel", "nanoda"] {
+                assert_eq!(comparison[flag], true, "missing {flag} acceptance");
             }
+            assert_eq!(
+                comparison["target_digest"],
+                exact["shards"][0]["verification"]["target_digest"]
+            );
+            let report = fs::read_to_string(output.join("kernel.log")).unwrap();
+            assert_eq!(comparison["report_digest"], hash(report.as_bytes()));
+            for message in [
+                "Your solution is okay!",
+                "nanoda kernel accepts the solution",
+                "Lean default kernel accepts the solution",
+            ] {
+                assert!(
+                    report.contains(message),
+                    "missing original kernel evidence: {message}"
+                );
+            }
+            assert_eq!(ok(aggregate).trim(), "proved");
+        } else {
+            assert!(receipt["comparison"].is_null());
+            let reason = receipt["receipt"]["reason"].as_str().unwrap();
+            // Exact diagnostic from the pinned Lean v4.35.0 Comparator,
+            // src/lake/Lake/Check/Compare.lean. A generic tool failure cannot pass.
+            assert!(
+                reason.starts_with("Comparator did not accept this proof:"),
+                "{reason}"
+            );
+            assert!(
+                reason.contains(
+                    "Challenge and solution theorem statement do not match: 'wishpool_solution'"
+                ),
+                "{reason}"
+            );
+            assert!(
+                !aggregate.status.success(),
+                "wrong statement must not aggregate"
+            );
+            assert!(String::from_utf8_lossy(&aggregate.stderr)
+                .contains("missing, stale or mismatched paper proof receipt"));
         }
     }
 }

@@ -7,6 +7,10 @@
       "sha256": "9c38ca06ba45a21d71c85307687c54dac08a3a1d3f3b8dd67956262c7bfd8ef0",
       "mode": "100644"
     },
+    ".github/workflows/layer-mathesis-kernel-acceptance.yml": {
+      "sha256": "bc6aaa45b2443f700624581f4c36fd3deb2eab6a111557ef7e87196025a66b25",
+      "mode": "100644"
+    },
     ".github/workflows/layer-mathesis-zenodo.yml": {
       "sha256": "9614353fbac9fbc787226663fe1017ee0704c171e5d30de40b0f45aad9786530",
       "mode": "100644"
@@ -300,7 +304,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/tests/harness_assets.rs": {
-      "sha256": "0fcadc7ce63deb66a7c013295185baed7a9681d3b79cf3878b18fccaca50f9f3",
+      "sha256": "a7e53edd8daf3d2b29cd70c5389817526e5201b237215413c029ed397609a236",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/tests/site_media.rs": {
