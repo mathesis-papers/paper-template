@@ -47,10 +47,17 @@ available GID, invent a GID, or cite a variant as the same result. Do not change
 pins/claims/receipts merely to make a check pass. If new formalization is needed,
 record the exact gap; this conversion does not authorize changes to trureturing.
 An uninspected statement correspondence remains pending/unknown; it is not
-evidence that no proof exists. Ordinary formalization contributors follow
-`REQUESTS.md`: focused contributor-fork PRs directly to upstream `dev`, with no
-mandatory Mathesis-fork integration step. GitHub checks/merge do not establish
-exact paper verification or independent platform receipts/points.
+evidence that no proof exists. For paper-owned proof participation, link
+`docs/layer-mathesis/CONTRIBUTE.md` and its
+[proposition](../../docs/layer-mathesis/PROPOSITION.md) /
+[proof-submission](../../docs/layer-mathesis/PROOF_SUBMISSION.md)
+standards: exact source/statement/value admission first, then one-target proof
+PRs to the paper with the contributor's own editor/AI and trusted CI receipts.
+Shared-request registration and library export are optional for independent
+paper targets. Existing request-backed and shared-library work follows
+`REQUESTS.md`, preserving its canonical completion authority and direct upstream
+`dev` route. A paper receipt does not establish upstream frozen-library membership
+or grant a book Lean badge. Keep original authorship and proof credit distinct.
 
 For a manuscript-proved result without a matching frozen declaration, retain
 its theorem/lemma/proposition/corollary kind and use

@@ -1,0 +1,5 @@
+import Target
+
+-- Replace the failing tactic with your proof. This starter is not accepted.
+theorem wishpool_solution : wishpool_target_prop := by
+  fail "Write a complete proof of the exact target here."

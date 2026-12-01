@@ -1,5 +1,15 @@
 # Mathesis layer changelog
 
+## [0.8.3] - 2026-12-01
+
+- Pin the admitted Mathesis core `55048672a6a06975ea8b588e2d4e93f374581cda` and its verified official archive; align the runnable asset CI checkout. Lock and compare its actual exported guides, retain unchanged workflow/environment/engineering bytes, and add shared paper-registry/paper-validate preflight regression coverage without granting admission or proof credit. Earlier tests against `3e1873a…` remain historical; current-core native and CI acceptance must run separately.
+- Replace the browser-first route from 0.8.2 with ordinary Git/editor/own-AI proof PRs; browser editing and local builds are optional. Keep the bilingual entry focused on target, source, value, editable files and destination.
+- Add reusable useful-proposition and exact-proof-CI templates: complete source-faithful statements and admission before readiness, then immutable trusted inputs, proof-only scope, actual kernel evidence, named outcomes and failure repairs.
+- Explain automatic original-evidence preservation and eligible credit without repeated mathematical approval or mandatory library export. Scope shared-request instructions to their canonical route; independent paper targets use the existing Mathesis Rust harness and global pool.
+- Add native `harness-setup` and delegated `harness` commands, exact core-exported proof/publish workflows, pinned Mathlib and optional Trureturing environment resources, and the official Chrono runner-only existing-project adapter assets. Render and preflight installation before writing; preserve existing targets, proofs and owner policy on reruns.
+- Supply a complete non-credit Lean binomial smoke proposition, solution, failing starter, wrong-statement and target-weakening inputs. Add real-core setup/planner integration tests and an opt-in prepared-Linux kernel test. Machine-readable stages reference the existing source/audit/admission/discovery/proof/receipt authorities.
+- Keep the candidate at 0.8.3 and align the native crate version. The owned consistency workflow adds a separate pinned-core export/planner job; existing book checks and required-check names remain. Setup makes the pinned Rust compiler available but installs no Lean environment; kernel checks use the configured validation resource. No upstream workflow changes are needed. The native runtime must be rebuilt for these commands; release tags, live validation, publisher refresh and consumer pins remain caller-owned.
+
 ## [0.8.2] - 2026-12-01
 
 - Make browser editing the primary bilingual paper-proof contribution route. Keep local workspace preparation optional and link to the central pinned CLI setup, including full-path invocation when the binary is absent from `PATH`.

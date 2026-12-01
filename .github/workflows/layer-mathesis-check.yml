@@ -7,6 +7,36 @@ on:
 permissions:
   contents: read
 jobs:
+  harness-assets:
+    name: Runnable paper harness assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '1'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/mathesis-harness-tests
+    steps:
+      - uses: actions/checkout@v5
+      # Same pin as harness/harness.lock.json; replay the core's actual exports.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: the-omega-institute/mathesis
+          ref: 55048672a6a06975ea8b588e2d4e93f374581cda
+          path: .cache/paper-harness-checker
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+        with:
+          toolchain: 1.95.0
+      - name: Build the existing pinned native harness without Lean
+        run: |
+          cargo build --locked --release --jobs 1 \
+            --manifest-path .cache/paper-harness-checker/sdk/proof-harness/Cargo.toml
+      - name: Replay installation, both profiles, exact planning and target tampering
+        env:
+          MATHESIS_TEST_PAPER_HARNESS: ${{ github.workspace }}/.cache/mathesis-harness-tests/release/mathesis-proof-harness
+          MATHESIS_TEST_PAPER_HARNESS_SOURCE: ${{ github.workspace }}/.cache/paper-harness-checker
+        run: |
+          cargo test --locked --jobs 1 --manifest-path docs/layer-mathesis/native/Cargo.toml \
+            --test harness_assets -- --nocapture
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

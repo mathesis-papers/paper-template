@@ -1,6 +1,6 @@
 use clap::{Parser, Subcommand};
 use mathesis_layer::{
-    history,
+    harness, history,
     layout::{self, Layer},
     migration, paper, requests, site,
     util::*,
@@ -23,6 +23,33 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Commands {
+    /// Install exact core workflows, pinned environment and engineering tools.
+    HarnessSetup {
+        #[arg(long)]
+        repository: String,
+        #[arg(long, default_value = "main")]
+        branch: String,
+        #[arg(long, default_value = "mathlib")]
+        profile: String,
+        #[arg(long)]
+        checker_source: Option<PathBuf>,
+        /// Reuse a caller-built tool from the exact clean checker source.
+        #[arg(long, requires = "checker_source")]
+        checker_binary: Option<PathBuf>,
+        #[arg(long)]
+        auto_merge: bool,
+    },
+    /// Delegate a paper command to the pinned core; does not grant admission.
+    #[command(trailing_var_arg = true)]
+    Harness {
+        #[arg(long)]
+        checker_source: Option<PathBuf>,
+        /// Reuse a caller-built tool from the exact clean checker source.
+        #[arg(long, requires = "checker_source")]
+        checker_binary: Option<PathBuf>,
+        #[arg(required = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     Fill {
         #[arg(long)]
         input: PathBuf,
@@ -111,6 +138,47 @@ fn execute(cli: Cli) -> Result<()> {
         .unwrap_or_else(|| root.join("docs/layer-mathesis"));
     let layer = Layer::new(assets)?;
     match cli.command {
+        Commands::HarnessSetup {
+            repository,
+            branch,
+            profile,
+            checker_source,
+            checker_binary,
+            auto_merge,
+        } => {
+            let result = harness::setup(
+                &layer,
+                &root,
+                checker_source.as_deref(),
+                checker_binary.as_deref(),
+                &repository,
+                &branch,
+                &profile,
+                auto_merge,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        }
+        Commands::Harness {
+            checker_source,
+            checker_binary,
+            args,
+        } => {
+            require(
+                args.first().is_some_and(|a| a.starts_with("paper-")),
+                "use the core paper commands",
+            )?;
+            let checker = harness::binary(
+                &layer,
+                &root,
+                checker_source.as_deref(),
+                checker_binary.as_deref(),
+            )?;
+            let output = run(std::process::Command::new(checker)
+                .args(args)
+                .current_dir(&root))?;
+            print!("{}", String::from_utf8_lossy(&output.stdout));
+            eprint!("{}", String::from_utf8_lossy(&output.stderr));
+        }
         Commands::Fill {
             input,
             slug,

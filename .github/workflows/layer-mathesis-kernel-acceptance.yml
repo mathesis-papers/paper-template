@@ -1,0 +1,158 @@
+# Template engineering acceptance only. Never publish this synthetic target or
+# award contribution credit. Generated paper proof/publish workflows are separate.
+name: Mathesis generated-template kernel acceptance
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/layer-mathesis-kernel-acceptance.yml'
+      - 'docs/layer-mathesis/harness/**'
+      - 'docs/layer-mathesis/native/**'
+      - 'template.d/mathesis.toml'
+      - 'template.d/mathesis.manifest.json'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/layer-mathesis-kernel-acceptance.yml'
+      - 'docs/layer-mathesis/harness/**'
+      - 'docs/layer-mathesis/native/**'
+      - 'template.d/mathesis.toml'
+      - 'template.d/mathesis.manifest.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: template-kernel-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kernel-acceptance:
+    name: Generated template exact proof and rejection
+    # The layer is distributed to paper repositories. They must not acquire a
+    # second Mathlib environment build on their ordinary pushes or proof PRs.
+    if: github.repository == 'mathesis-papers/paper-template'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CARGO_BUILD_JOBS: '1'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: the-omega-institute/mathesis
+          ref: 55048672a6a06975ea8b588e2d4e93f374581cda
+          path: .cache/paper-harness-checker
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+        with:
+          toolchain: 1.95.0
+      - name: Free disposable runner space for the pinned Mathlib cache
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - name: Check the exact lock and build the existing Rust authorities
+        id: native
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/template-kernel-native"
+          printf 'CARGO_TARGET_DIR=%s\n' "$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/template-kernel-evidence"
+          checker="$GITHUB_WORKSPACE/.cache/paper-harness-checker"
+          revision=$(git -C "$checker" rev-parse HEAD)
+          jq -e --arg revision "$revision" \
+            '.core.repository == "the-omega-institute/mathesis" and .core.revision == $revision and .core.rust_toolchain == "1.95.0"' \
+            docs/layer-mathesis/harness/harness.lock.json
+          test -z "$(git -C "$checker" status --porcelain --untracked-files=normal)"
+          cp docs/layer-mathesis/harness/harness.lock.json "$RUNNER_TEMP/template-kernel-evidence/"
+          git rev-parse HEAD > "$RUNNER_TEMP/template-kernel-evidence/template-revision.txt"
+          printf '%s\n' "$revision" > "$RUNNER_TEMP/template-kernel-evidence/core-revision.txt"
+          cargo build --locked --release --jobs 1 \
+            --manifest-path "$checker/sdk/proof-harness/Cargo.toml"
+          cargo test --locked --jobs 1 --manifest-path docs/layer-mathesis/native/Cargo.toml \
+            --test harness_assets --no-run --message-format=json \
+            > "$RUNNER_TEMP/template-kernel-evidence/native-build.jsonl"
+          fixture=$(jq -sr '[.[] | select(.reason == "compiler-artifact" and .target.name == "harness_assets" and .profile.test == true and .executable != null) | .executable] | if length == 1 then .[0] else error("expected exactly one native fixture executable") end' \
+            "$RUNNER_TEMP/template-kernel-evidence/native-build.jsonl")
+          test -x "$fixture"
+          echo "fixture=$fixture" >> "$GITHUB_OUTPUT"
+      - name: Export the actual generated fixture foundation and reject target tampering
+        env:
+          FIXTURE: ${{ steps.native.outputs.fixture }}
+          MATHESIS_TEST_PAPER_HARNESS: ${{ runner.temp }}/template-kernel-native/release/mathesis-proof-harness
+          MATHESIS_TEST_PAPER_HARNESS_SOURCE: ${{ github.workspace }}/.cache/paper-harness-checker
+          MATHESIS_TEST_HARNESS_FOUNDATION: ${{ runner.temp }}/template-kernel-foundation
+          MATHESIS_TEST_HARNESS_EVIDENCE: ${{ runner.temp }}/template-kernel-evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$FIXTURE" --exact real_core_plans_exact_demo_and_rejects_proof_with_target_tampering --nocapture \
+            2>&1 | tee "$MATHESIS_TEST_HARNESS_EVIDENCE/foundation-and-tamper.log"
+          test -f "$MATHESIS_TEST_HARNESS_FOUNDATION/environment/lake-manifest.json"
+      - name: Prepare the unchanged pinned core Docker foundation
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -f .cache/paper-harness-checker/sdk/proof-harness/templates/Dockerfile \
+            -t mathesis-proof-environment "$RUNNER_TEMP/template-kernel-foundation" \
+            2>&1 | tee "$RUNNER_TEMP/template-kernel-evidence/foundation-build.log"
+      - name: Configure the existing Comparator namespaces on the disposable runner
+        run: bash .cache/paper-harness-checker/sdk/proof-harness/templates/configure-sandbox.sh
+      - name: Run the existing ignored native kernel fixture in the offline sandbox
+        env:
+          FIXTURE: ${{ steps.native.outputs.fixture }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/template-kernel-scratch"
+          chmod 0777 "$RUNNER_TEMP/template-kernel-scratch" "$RUNNER_TEMP/template-kernel-evidence"
+          # CARGO_MANIFEST_DIR is embedded in the compiled test. Mount only the
+          # trusted template sources at that same path, and the clean core as data.
+          # safe.directory permits Git to inspect the read-only checkout as UID 65532.
+          # No host environment or credential is inherited by docker run.
+          docker run --rm --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --security-opt=systempaths=unconfined --security-opt=seccomp=unconfined --security-opt "apparmor=$MATHESIS_APPARMOR_PROFILE" --pids-limit=128 --memory=5g --cpus=2 \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=$GITHUB_WORKSPACE,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/.cache/paper-harness-checker,target=/checker,readonly" \
+            --mount "type=bind,source=$FIXTURE,target=/acceptance/harness-assets,readonly" \
+            --mount "type=bind,source=$CARGO_TARGET_DIR/release/mathesis-proof-harness,target=/usr/local/bin/mathesis-proof-harness,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/template-kernel-scratch,target=/scratch" \
+            --mount "type=bind,source=$RUNNER_TEMP/template-kernel-evidence,target=/evidence" \
+            --env TMPDIR=/scratch \
+            --env GIT_CONFIG_COUNT=1 --env GIT_CONFIG_KEY_0=safe.directory --env GIT_CONFIG_VALUE_0=/checker \
+            --env MATHESIS_TEST_PAPER_HARNESS=/usr/local/bin/mathesis-proof-harness \
+            --env MATHESIS_TEST_PAPER_HARNESS_SOURCE=/checker \
+            --env MATHESIS_TEST_LEAN_WORKSPACE=/opt/lean-workspace \
+            --env MATHESIS_TEST_HARNESS_EVIDENCE=/evidence \
+            --entrypoint /acceptance/harness-assets mathesis-proof-environment \
+            --exact demo_kernel_accepts_exact_proof_and_rejects_wrong_statement --ignored --nocapture \
+            2>&1 | tee "$RUNNER_TEMP/template-kernel-evidence/native-kernel.log"
+          # A typo that selects zero tests must fail, even if libtest exits zero.
+          test -s "$RUNNER_TEMP/template-kernel-evidence/exact/receipt.json"
+          test -s "$RUNNER_TEMP/template-kernel-evidence/exact/kernel.log"
+          test -s "$RUNNER_TEMP/template-kernel-evidence/wrong-statement/receipt.json"
+          test -s "$RUNNER_TEMP/template-kernel-evidence/target-and-proof-tamper/tampered-paper-plan.status.json"
+      - name: Preserve original non-credit acceptance inputs, outputs and receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: template-kernel-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/template-kernel-evidence/
+            ${{ runner.temp }}/template-kernel-foundation/environment/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
+      - name: Clean disposable acceptance sources and scratch
+        if: always()
+        shell: bash
+        run: |
+          docker image rm -f mathesis-proof-environment || true
+          sudo rm -rf "$RUNNER_TEMP/template-kernel-scratch" "$RUNNER_TEMP/template-kernel-foundation" \
+            "$RUNNER_TEMP/template-kernel-native" "$RUNNER_TEMP/template-kernel-evidence" \
+            "$GITHUB_WORKSPACE/.cache/paper-harness-checker"

@@ -1,0 +1,1 @@
+{"program":"bash","args":["../../docs/layer-mathesis/mathesis","check","--layout-only"],"timeout_seconds":120,"output_limit_bytes":262144}
