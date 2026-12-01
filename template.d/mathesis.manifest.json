@@ -8,7 +8,7 @@
       "mode": "100644"
     },
     ".github/workflows/layer-mathesis-kernel-acceptance.yml": {
-      "sha256": "bc6aaa45b2443f700624581f4c36fd3deb2eab6a111557ef7e87196025a66b25",
+      "sha256": "fe5c36311a8a5dfc7141bd39b9a57749aad8ec76231d5d835afe885df7cfc863",
       "mode": "100644"
     },
     ".github/workflows/layer-mathesis-zenodo.yml": {
