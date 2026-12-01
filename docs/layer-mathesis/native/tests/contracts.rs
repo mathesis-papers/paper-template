@@ -179,7 +179,16 @@ fn author_owned_proof_area_is_outside_frozen_inputs_and_survives_front_refresh()
     let root = t.path();
     let proof = "lean/proofs/sample/Solution.lean";
     put(root, proof, "-- Structural file fixture\n");
+    for name in ["paper-proof.yml", "paper-publish.yml"] {
+        put(
+            root,
+            &format!(".github/workflows/{name}"),
+            "name: Selected paper-owned workflow fixture\n",
+        );
+    }
+    assert!(!root.join("lean/targets.json").exists());
     assert_eq!(errors(root), "");
+    command_ok(cli(root, &["check", "--layout-only"]));
     let before = snapshot(root);
     paper::front(root).unwrap();
     assert_eq!(snapshot(root), before);

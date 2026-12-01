@@ -1,6 +1,11 @@
 //! These fixtures never call publication or award credit. The caller supplies
 //! the exact core binary; kernel tests additionally need a prepared Linux slot.
-use mathesis_layer::{harness, layout::Layer, util::*};
+mod support;
+use mathesis_layer::{
+    harness,
+    layout::{self, Layer},
+    util::*,
+};
 use serde_json::{json as v, Value};
 use std::{
     fs,
@@ -255,6 +260,392 @@ fn real_core_setup_exports_both_profiles_preserves_authored_work_and_refuses_con
         before,
         "conflict must not leave a partial overlay"
     );
+}
+
+#[cfg(unix)]
+fn template_fixture() -> tempfile::TempDir {
+    use std::os::unix::fs::symlink;
+
+    // Copy the actual shipped inventory and front, not a hand-written paper or
+    // layout allowlist. A caller may supply the pristine published snapshot;
+    // otherwise the existing CI replays the candidate template inventory.
+    let source = std::env::var_os("MATHESIS_TEST_PAPER_TEMPLATE")
+        .map(PathBuf::from)
+        .unwrap_or_else(support::source_root);
+    let root = tempfile::tempdir().unwrap();
+    let (mut names, _, metadata) = layout::machinery(&source).unwrap();
+    names.extend(metadata);
+    names.extend(
+        strings(&layer().rules().unwrap()["front"])
+            .unwrap()
+            .into_iter()
+            .filter(|name| source.join(name).is_file()),
+    );
+    for name in names {
+        let original = source.join(&name);
+        let destination = root.path().join(&name);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        if original.is_symlink() {
+            symlink(fs::read_link(original).unwrap(), destination).unwrap();
+        } else {
+            fs::copy(original, destination).unwrap();
+        }
+    }
+    root
+}
+
+#[test]
+#[cfg(unix)]
+fn real_core_setup_from_pristine_template_owns_standalone_layout_and_preserves_inputs() {
+    let Some(checker) = checker() else {
+        return;
+    };
+    let source = PathBuf::from(std::env::var_os("MATHESIS_TEST_PAPER_HARNESS_SOURCE").unwrap());
+    for profile in ["mathlib", "trureturing"] {
+        let root = template_fixture();
+        let root = root.path();
+        let setup = || {
+            support::cli(
+                root,
+                &[
+                    "harness-setup",
+                    "--repository",
+                    REPO,
+                    "--profile",
+                    profile,
+                    "--checker-source",
+                    source.to_str().unwrap(),
+                    "--checker-binary",
+                    checker.to_str().unwrap(),
+                ],
+            )
+        };
+        let check = || support::cli(root, &["check", "--layout-only"]);
+        let rejects = |name: &str, bytes: &str, message: &str| {
+            write(&root.join(name), bytes).unwrap();
+            let output = check();
+            assert!(
+                !output.status.success(),
+                "unexpected layout acceptance: {name}"
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains(message),
+                "{name}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            fs::remove_file(root.join(name)).unwrap();
+        };
+        ok(check());
+        let original = snapshot(root);
+        // No registry: ordinary uninstantiated templates still reject authored
+        // proof files and the reserved workflows, even with an environment dir.
+        rejects(
+            "lean/proofs/authored/Solution.lean",
+            "-- Uninstantiated proof fixture\n",
+            "requires a selected paper or installed target registry",
+        );
+        fs::remove_dir_all(root.join("lean")).unwrap();
+        write(&root.join("lean/environment/lean-toolchain"), "fixture\n").unwrap();
+        assert!(!check().status.success());
+        fs::remove_dir_all(root.join("lean")).unwrap();
+        rejects(
+            ".github/workflows/paper-proof.yml",
+            "name: Uninstantiated proof fixture\n",
+            "owns this proof workflow file",
+        );
+
+        // Exercise the actual setup command's all-or-nothing conflict handling.
+        write(
+            &root.join(".github/workflows/paper-publish.yml"),
+            "name: Existing owner workflow\n",
+        )
+        .unwrap();
+        let conflict = snapshot(root);
+        let output = setup();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains("preserving different existing .github/workflows/paper-publish.yml"));
+        assert_eq!(snapshot(root), conflict);
+        fs::remove_file(root.join(".github/workflows/paper-publish.yml")).unwrap();
+        assert_eq!(snapshot(root), original);
+
+        let result: Value = serde_json::from_str(&ok(setup())).unwrap();
+        assert_eq!(result["stage"], "workspace-installed");
+        assert_eq!(result["research_ready"], false);
+        assert_eq!(result["auto_merge"], false);
+        let registry_path = root.join("lean/targets.json");
+        let registry = json(&registry_path).unwrap();
+        assert_eq!(registry["targets"], v!({}));
+        assert_eq!(registry["auto_merge"], false);
+        ok(check());
+        for (name, bytes) in &original {
+            assert_eq!(&fs::read(root.join(name)).unwrap(), bytes, "{name:?}");
+        }
+        for name in ["paper.json", ".mathesis", "books"] {
+            assert!(!root.join(name).exists(), "setup must not invent {name}");
+        }
+        // Layout ownership does not create catalog/release readiness.
+        let output = support::cli(root, &["check", "--complete"]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains("unfilled template cannot prepare a paper release"));
+
+        write(
+            &root.join("lean/proofs/authored/Solution.lean"),
+            "-- Authored work; no admitted target or proof credit\n",
+        )
+        .unwrap();
+        write(
+            &root.join("lean/preparation/authored/source.md"),
+            "Original author source retained for later review.\n",
+        )
+        .unwrap();
+        let installed = snapshot(root);
+        let repeated: Value = serde_json::from_str(&ok(setup())).unwrap();
+        assert_eq!(repeated["research_ready"], false);
+        assert_eq!(snapshot(root), installed);
+        ok(check());
+
+        rejects("unexpected.txt", "unowned\n", "unknown root entry");
+        rejects(
+            ".github/workflows/unowned.yml",
+            "name: Unowned\n",
+            "not listed in an installed template manifest",
+        );
+        rejects(
+            "lean/proofs/authored/preparation.log",
+            "debris\n",
+            "preparation debris",
+        );
+        rejects(
+            "paper.pdf",
+            "unregistered record\n",
+            "unlisted in .mathesis/generated.json",
+        );
+        write(&root.join("books/unselected/book.toml"), "fixture\n").unwrap();
+        assert!(!check().status.success());
+        fs::remove_dir_all(root.join("books")).unwrap();
+        // Environment/workflow files alone cannot instantiate the proof layout.
+        let registry_bytes = fs::read(&registry_path).unwrap();
+        fs::remove_file(&registry_path).unwrap();
+        assert!(!check().status.success());
+        fs::create_dir(&registry_path).unwrap();
+        assert!(!check().status.success());
+        fs::remove_dir(&registry_path).unwrap();
+        fs::write(&registry_path, registry_bytes).unwrap();
+        ok(check());
+        assert_eq!(snapshot(root), installed);
+    }
+}
+
+#[test]
+#[cfg(unix)]
+#[ignore = "external opt-in: needs prepared Mise and downloads the official pinned runner"]
+fn real_engineering_first_use_reports_inner_layout_success() {
+    let checker = checker().expect("MATHESIS_TEST_PAPER_HARNESS is required");
+    let source = PathBuf::from(std::env::var_os("MATHESIS_TEST_PAPER_HARNESS_SOURCE").unwrap());
+    let mise =
+        PathBuf::from(std::env::var_os("MATHESIS_TEST_MISE").expect("prepared Mise required"))
+            .canonicalize()
+            .unwrap();
+    let paper_fixture = template_fixture();
+    let root = paper_fixture.path().canonicalize().unwrap();
+    let original = snapshot(&root);
+    let (_temporary, evidence) = output_directory("real-engineering-first-use");
+    let setup = |name: &str| {
+        let output = support::cli(
+            &root,
+            &[
+                "harness-setup",
+                "--repository",
+                REPO,
+                "--checker-source",
+                source.to_str().unwrap(),
+                "--checker-binary",
+                checker.to_str().unwrap(),
+            ],
+        );
+        record_command(&evidence, name, &output);
+        preserve_fixture(&root, &evidence);
+        let result: Value = serde_json::from_str(&ok(output)).unwrap();
+        assert_eq!(result["stage"], "workspace-installed");
+        assert_eq!(result["research_ready"], false);
+        result
+    };
+    setup("native-setup");
+    for (name, bytes) in &original {
+        assert_eq!(&fs::read(root.join(name)).unwrap(), bytes, "{name:?}");
+    }
+    write(
+        &root.join("lean/proofs/authored/Solution.lean"),
+        "-- Authored fixture; no admitted target or proof credit\n",
+    )
+    .unwrap();
+    write(
+        &root.join("lean/preparation/authored/source.md"),
+        "Original authored source retained for later admission.\n",
+    )
+    .unwrap();
+    let installed = snapshot(&root);
+    let checker_before = (
+        digest(&checker).unwrap(),
+        fs::metadata(&checker).unwrap().modified().unwrap(),
+    );
+    let engineering = root.join("lean/engineering");
+    // Keep all Mise storage/trust private, outside the paper inventory. Forward
+    // HOME unchanged and inherit no credentials, model settings or tool overrides.
+    let mise_fixture = tempfile::tempdir().unwrap();
+    let private = mise_fixture.path().canonicalize().unwrap();
+    let home = std::env::var_os("HOME").expect("caller HOME required");
+    let path = std::env::join_paths(
+        [mise.parent().unwrap().to_owned()]
+            .into_iter()
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let mise_command = || {
+        let mut command = Command::new(&mise);
+        command
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .env("MATHESIS_LAYER_BIN", env!("CARGO_BIN_EXE_mathesis-layer"))
+            .env("MATHESIS_LAYER_NO_BUILD", "1")
+            .env("MISE_CEILING_PATHS", &root)
+            .env("MISE_TRUSTED_CONFIG_PATHS", &engineering)
+            .env(
+                "MISE_GLOBAL_CONFIG_FILE",
+                private.join("config/config.toml"),
+            )
+            .env("MISE_GLOBAL_CONFIG_ROOT", private.join("config"))
+            .env(
+                "MISE_SYSTEM_CONFIG_FILE",
+                private.join("system/config.toml"),
+            )
+            .env("TMPDIR", private.join("tmp"))
+            .current_dir(&root)
+            .arg("-C")
+            .arg(&engineering);
+        for (key, directory) in [
+            ("MISE_CONFIG_DIR", "config"),
+            ("MISE_DATA_DIR", "data"),
+            ("MISE_CACHE_DIR", "cache"),
+            ("MISE_STATE_DIR", "state"),
+            ("MISE_TMP_DIR", "tmp"),
+            ("MISE_SYSTEM_CONFIG_DIR", "system"),
+            ("MISE_SYSTEM_DATA_DIR", "system-data"),
+            ("MISE_SYSTEM_PLUGINS_DIRS", "system-plugins"),
+        ] {
+            fs::create_dir_all(private.join(directory)).unwrap();
+            command.env(key, private.join(directory));
+        }
+        command
+    };
+    // Mise 2026.12.0 handles --version only as the sole argument. Use the
+    // version subcommand with the shared -C and isolated environment above.
+    let version = mise_command().arg("version").output().unwrap();
+    record_command(&evidence, "mise-version", &version);
+    let version = ok(version);
+    assert!(version.starts_with("2026.12.0 "), "{version}");
+    let pins: toml::Value = toml::from_str(
+        &fs::read_to_string(engineering.join(".config/mise/conf.d/chrono-harness.toml")).unwrap(),
+    )
+    .unwrap();
+    let runner = &pins["tools"]["http:chrono-harness"];
+    let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => "linux-x64",
+        ("macos", "aarch64") => "macos-arm64",
+        _ => panic!("use an officially pinned runner platform"),
+    };
+    let runner_sha256 = runner["platforms"][platform]["checksum"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("sha256:")
+        .unwrap();
+    let mut frames = Vec::new();
+    for attempt in 1..=2 {
+        setup(&format!("native-setup-repeat-{attempt}"));
+        let output = mise_command()
+            .args(["run", "harness-setup"])
+            .output()
+            .unwrap();
+        record_command(&evidence, &format!("official-install-{attempt}"), &output);
+        ok(output);
+        let output = mise_command()
+            .args(["which", "chrono-harness"])
+            .output()
+            .unwrap();
+        record_command(&evidence, &format!("runner-path-{attempt}"), &output);
+        let executable = PathBuf::from(ok(output).trim()).canonicalize().unwrap();
+        assert!(executable.starts_with(&private));
+        assert_eq!(digest(&executable).unwrap(), runner_sha256);
+        let output = mise_command()
+            .args([
+                "exec",
+                "--",
+                "sh",
+                "-c",
+                "test \"$HOME\" = \"$1\" && pwd -P",
+                "fixture",
+            ])
+            .arg(&home)
+            .output()
+            .unwrap();
+        record_command(&evidence, &format!("child-context-{attempt}"), &output);
+        assert_eq!(ok(output).trim(), engineering.to_str().unwrap());
+
+        // Execute the shipped CommandSpec without rewriting it. Per alpha.32's
+        // documented frame, outer zero alone says nothing about inner success.
+        let output = mise_command()
+            .args(["exec", "--", "chrono-harness", "run-command-v1"])
+            .stdin(fs::File::open(engineering.join("paper-layout.json")).unwrap())
+            .output()
+            .unwrap();
+        record_command(&evidence, &format!("paper-layout-{attempt}"), &output);
+        preserve_fixture(&root, &evidence);
+        assert!(output.status.success(), "{output:?}");
+        let end = output.stdout.iter().position(|b| *b == b'\n').unwrap();
+        let header: Value = serde_json::from_slice(&output.stdout[..end]).unwrap();
+        let stdout_length = usize::try_from(header["stdout_length"].as_u64().unwrap()).unwrap();
+        let stderr_length = usize::try_from(header["stderr_length"].as_u64().unwrap()).unwrap();
+        let body = &output.stdout[end + 1..];
+        assert_eq!(body.len(), stdout_length + stderr_length);
+        let (stdout, stderr) = body.split_at(stdout_length);
+        assert_eq!(header["exit_code"], 0, "{header}: {output:?}");
+        assert_eq!(stdout, b"Mathesis layout: four zones OK\n");
+        assert_eq!(stderr, b"");
+        frames
+            .push(v!({"attempt":attempt,"process_exit_code":output.status.code(),"header":header}));
+        assert!(!root.join("paper.json").exists());
+        let registry = json(&root.join("lean/targets.json")).unwrap();
+        assert_eq!(registry["targets"], v!({}));
+        assert!(registry["primary"].is_null());
+        assert_eq!(registry["auto_merge"], false);
+        assert_eq!(
+            snapshot(&root),
+            installed,
+            "preserve authored work and all pins"
+        );
+    }
+    assert_eq!(
+        (
+            digest(&checker).unwrap(),
+            fs::metadata(&checker).unwrap().modified().unwrap()
+        ),
+        checker_before
+    );
+    // This receipt exists only after all positive assertions. CI requires it so
+    // a misspelled --exact test filter cannot pass by selecting zero tests.
+    write_json(
+        &evidence.join("receipt.json"),
+        &v!({"status":"passed","credit":false,"research_ready":false,
+            "paper_json_present":false,"targets":{},"repeat_preserved":true,
+            "child_home_forwarded":true,"working_directory":engineering,
+            "core_revision":harness::lock(&layer()).unwrap()["core"]["revision"],
+            "mise_version":version.trim(),"runner_version":runner["version"].as_str().unwrap(),
+            "runner_sha256":runner_sha256,"frames":frames}),
+    )
+    .unwrap();
 }
 
 #[cfg(unix)]

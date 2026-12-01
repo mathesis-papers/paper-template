@@ -13,7 +13,16 @@ build Lean, Mathlib, Trureturing, Docker or media tools locally.
 
 ```sh
 bash docs/layer-mathesis/mathesis harness-setup --repository OWNER/PAPER --branch main
+bash docs/layer-mathesis/mathesis check --layout-only
 ```
+
+This standalone route needs no Mathesis catalog `paper.json`, book mapping or
+publication metadata. The installed `lean/targets.json` file establishes layout
+ownership of `lean/` and the two exported proof workflows. Layout checks enforce
+the existing file boundaries; registry presence does not validate target contents,
+source correspondence or proofs. An empty registry remains `research_ready: false`.
+Catalog selection still requires the publisher's paper record, and
+`check --complete` still rejects a workspace without a selected paper.
 
 When the launcher bootstraps repository-private Rust, later wrapper calls restore
 that same `.cache/mathesis-rust/` environment automatically, including calls that
@@ -196,7 +205,67 @@ the tests reuse setup's source/binary checks. They
 compare installed and prepared guides to the exact core snapshots, exercise both
 shared preflight actions with source/audit/target failures, and preserve the
 existing exact-target, maintenance, tampering and optional-library checks. The
-clean-parent replay test reuses the caller's installed Rust homes and release
+standalone layout regression copies the actual installed template inventories
+and repository front into a fresh directory, calls `harness-setup` with the real
+supplied checker, then invokes the native `check --layout-only` CLI. Both profiles
+must preserve original template files, authored proof/source files, registry and
+environment pins on repeat setup. Uninstantiated proof paths, workflow conflicts,
+unknown files, debris and unregistered publication files must still fail. To
+replay a pristine published template snapshot instead of the candidate inventory,
+set `MATHESIS_TEST_PAPER_TEMPLATE` to its existing local root; the test creates no
+catalog metadata and performs no download or tool installation. Run only this
+regression with the existing source/binary inputs:
+
+```sh
+cargo test --locked --manifest-path docs/layer-mathesis/native/Cargo.toml --test harness_assets --jobs 1 \
+  real_core_setup_from_pristine_template_owns_standalone_layout_and_preserves_inputs -- --nocapture
+```
+
+For the composed engineering route, prepare the same exact core source/binary
+and a precompiled Mise **2026.12.0**, then explicitly opt in:
+
+```sh
+export MATHESIS_TEST_MISE=/absolute/path/to/prepared/mise
+export MATHESIS_TEST_HARNESS_EVIDENCE=/absolute/external/ci-artifact-directory
+cargo test --locked --manifest-path docs/layer-mathesis/native/Cargo.toml --test harness_assets --jobs 1 \
+  real_engineering_first_use_reports_inner_layout_success -- --exact --ignored --nocapture
+test -s "$MATHESIS_TEST_HARNESS_EVIDENCE/real-engineering-first-use/receipt.json"
+```
+
+This ignored fixture copies the actual template inventory, calls native
+`harness-setup` with the explicit checker source/binary, checks the pinned Mise
+version with `mise -C <engineering-dir> version`, runs the official shipped
+`lean/engineering/` Mise installer and feeds the unchanged `paper-layout.json`
+to `chrono-harness run-command-v1`. It requires outer process success, framed
+inner `exit_code: 0`, exact stdout/stderr byte counts and the actual layout-success
+body. It verifies the installed runner against the shipped platform hash,
+engineering working directory, unchanged child `HOME`, absent `paper.json`, empty
+target registry, `research_ready: false`, and repeat preservation of authored
+source/proofs and every installed pin. Setup uses the prepared native executables;
+the fixture invokes no Cargo, bootstrap, Lean or model. The official installer
+may download only its selected pinned runner.
+
+Use the `version` subcommand for this probe: Mise 2026.12.0 recognizes the
+`--version` shortcut only as its sole argument, so combining it with `-C` prints
+Usage and exits before the installer runs.
+
+Mise config, data, cache, state, temporary storage, system paths and trust are
+scoped to disposable fixture directories through `MISE_*`; no global trust or
+configuration is written. Original process outputs, framed bytes and the fixture
+inventory are retained before assertions. The passing non-credit receipt is
+written only after every assertion. Ordinary native tests do not select this
+fixture or install external tools.
+
+Only `mathesis-papers/paper-template` opts in through the existing **Runnable
+paper harness assets** job in `layer-mathesis-check.yml`, reusing that job's native
+target and pinned Core 550 checkout. The job verifies the official Mise Linux
+archive hash from the [2026.12.0 release](https://github.com/jdx/mise/releases/tag/v2026.12.0),
+requires the receipt to reject a zero-test filter, and uploads original evidence
+even on failure. Paper repositories keep the existing ordinary tests without
+this download. This candidate needs a fresh remote run; source/static checks
+alone do not establish composed runtime acceptance.
+
+The clean-parent replay test reuses the caller's installed Rust homes and release
 target through one stable repository-private layout. Its parent PATH retains
 real host utilities and the system C linker and excludes Cargo, Rustup and rustc.
 A one-time setup prepares the checker under those private home aliases in the
