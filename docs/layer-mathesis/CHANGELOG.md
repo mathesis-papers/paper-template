@@ -2,7 +2,7 @@
 
 ## [0.8.5] - Unreleased
 
-- Adopt books template v1.29.1. Recognize its locally generated theme tokens and slide backdrops during layout checks. Git-tracked output still undergoes the existing checks.
+- Adopt books template v1.29.2. Recognize its locally generated theme tokens and slide backdrops during layout checks. Git-tracked output still undergoes the existing checks.
 - Allow the ignored PR binding and tool selection produced by the root Chrono Harness setup.
 
 ## [0.8.4] - 2026-12-01
