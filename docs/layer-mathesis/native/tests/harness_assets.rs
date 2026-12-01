@@ -541,7 +541,9 @@ fn real_engineering_first_use_reports_inner_layout_success() {
         }
         command
     };
-    let version = mise_command().arg("--version").output().unwrap();
+    // Mise 2026.12.0 handles --version only as the sole argument. Use the
+    // version subcommand with the shared -C and isolated environment above.
+    let version = mise_command().arg("version").output().unwrap();
     record_command(&evidence, "mise-version", &version);
     let version = ok(version);
     assert!(version.starts_with("2026.12.0 "), "{version}");

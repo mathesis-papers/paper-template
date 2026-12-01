@@ -233,7 +233,8 @@ test -s "$MATHESIS_TEST_HARNESS_EVIDENCE/real-engineering-first-use/receipt.json
 ```
 
 This ignored fixture copies the actual template inventory, calls native
-`harness-setup` with the explicit checker source/binary, runs the official shipped
+`harness-setup` with the explicit checker source/binary, checks the pinned Mise
+version with `mise -C <engineering-dir> version`, runs the official shipped
 `lean/engineering/` Mise installer and feeds the unchanged `paper-layout.json`
 to `chrono-harness run-command-v1`. It requires outer process success, framed
 inner `exit_code: 0`, exact stdout/stderr byte counts and the actual layout-success
@@ -243,6 +244,10 @@ target registry, `research_ready: false`, and repeat preservation of authored
 source/proofs and every installed pin. Setup uses the prepared native executables;
 the fixture invokes no Cargo, bootstrap, Lean or model. The official installer
 may download only its selected pinned runner.
+
+Use the `version` subcommand for this probe: Mise 2026.12.0 recognizes the
+`--version` shortcut only as its sole argument, so combining it with `-C` prints
+Usage and exits before the installer runs.
 
 Mise config, data, cache, state, temporary storage, system paths and trust are
 scoped to disposable fixture directories through `MISE_*`; no global trust or

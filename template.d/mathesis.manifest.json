@@ -24,7 +24,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/HARNESS.md": {
-      "sha256": "98d34c737322928c4d10f97f098195998ac03f1d98f439ecb233e5b45ad4b194",
+      "sha256": "9273d7b0fcd9163b79ee7cef62f4e82cd65231e40e932f3dba8ec0fb8e895b1e",
       "mode": "100644"
     },
     "docs/layer-mathesis/LAYOUT.md": {
@@ -304,7 +304,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/tests/harness_assets.rs": {
-      "sha256": "f35ecbf179440822915ea255cc530a4149a607f42fe89e1b80de2ec4ebdfa5b2",
+      "sha256": "c83659f623c7dddf836d7b273f90b5b73abd6e3ecb8cf50203f8eacf1faadefe",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/tests/site_media.rs": {
