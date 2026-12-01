@@ -82,16 +82,44 @@ conclusions, boundaries, nonvacuity and mathematical use. A known written
 result and a genuinely open question have different `kind` values. One target
 may be `primary`; any number of other named targets may remain open.
 
-The existing core source-preparation/intake implementation owns production of
-`mathesis.paper-target-proposal.v1`, a separate substantive
-`mathesis.paper-target-audit.v1`, and their exact original bytes under
-`lean/preparation/ID/`. This template does not author a paper's mathematics,
-fabricate a supported audit or mark a research target ready. The [proposition
-guide](PROPOSITION.md) explains what the real source/audit must cover. Use the
-current core producer/intake entry point when supplied by the owning pipeline;
-this layer exposes its existing paper CLI without a duplicate preparation engine.
+The Rust [`paper-pipeline` in mathesis-papers/catalog](https://github.com/mathesis-papers/catalog/blob/cabfee7a8cbf617f676ee9477f52ad83d149b606/docs/PAPER_PIPELINE.md)
+reads the complete manuscript and appendices, inventories the main theorem,
+useful lemmas and explicit open questions, and obtains a separate whole-source
+audit. Supported candidates then enter its existing one-target-at-a-time
+preparation and independent audit. Each target carries the full definitions,
+domains, quantifiers, assumptions, conclusions, boundary cases, nonvacuity and
+mathematical use described in [the proposition standard](PROPOSITION.md).
 
-The admitted core is `55048672a6a06975ea8b588e2d4e93f374581cda` (merged
+Start with a source-selection JSON following the catalog's
+[`mathesis.whole-paper-input.v1` schema](https://github.com/mathesis-papers/catalog/blob/cabfee7a8cbf617f676ee9477f52ad83d149b606/contracts/whole-paper-v2.schema.json#L21):
+repository, branch, exact base revision, every manuscript/appendix member's
+revision/path/SHA-256, authors and prior credit. The theorem inventory is produced
+from those complete sources; the input does not ask for hand-written theorem
+briefs. With the catalog's two admitted native binaries available, this read-only
+entry works from the paper root:
+
+```sh
+export MATHESIS_PROOF_HARNESS_BINARY=/absolute/path/to/mathesis-proof-harness
+export MATHESIS_CATALOG_CONTROL_BINARY=/absolute/path/to/mathesis-catalog-control
+"$MATHESIS_CATALOG_CONTROL_BINARY" paper-pipeline resources --whole-paper
+"$MATHESIS_CATALOG_CONTROL_BINARY" paper-pipeline plan \
+  --input /absolute/path/to/whole-paper-input.json --paper-repository "$PWD"
+```
+
+The catalog binary and source-selection file are supplied separately; template
+setup installs the paper workspace and its pinned checker, not the catalog.
+Use the linked catalog instructions for `run`, `status`, `resume` and protected
+publication. The plan uses the catalog's admitted checker; that executable is
+separate from the checker's version pinned in an individual paper registry.
+New plans use the V2 whole-paper resources, proposal, audit and
+handoff contract while their source-selection input remains v1. The original
+inventory, raw proposal/audit bytes and dependency-aware candidate handoff remain
+in the pipeline's ledger. Per-target original packets are staged under
+`owner-maintenance/ID/lean/preparation/ID/` for the paper owner's maintenance PR;
+after admission the paper repository owns `lean/preparation/ID/proposal.json`
+and `audit.json`. Incomplete sources retain a precise preparation gap.
+
+The template's pinned core is `55048672a6a06975ea8b588e2d4e93f374581cda` (merged
 PR #188). Its shared `preparation-check` JSON interface provides the
 `paper-registry` and `paper-validate` actions consumed by the native catalog
 producer. The latter prepares a source/audit-bound maintenance candidate with

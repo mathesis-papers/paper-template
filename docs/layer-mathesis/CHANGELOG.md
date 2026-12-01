@@ -1,5 +1,9 @@
 # Mathesis layer changelog
 
+## Unreleased
+
+- Connect the executable stage map and first-use instructions to the catalog's actual Rust whole-paper entry point, complete source-selection contract, V2 inventory/audit/handoff resources and one-candidate-at-a-time preparation. Distinguish the separately supplied catalog runtime from template setup and retain the paper's pinned checker, fixed proof CI and original source/proof authorities.
+
 ## [0.8.4] - 2026-12-01
 
 - Fix the documented standalone setup path: an installed `lean/targets.json` now establishes layout ownership of the existing proof area, its two workflows and their required parent directories without requiring a Mathesis catalog `paper.json`. Keep catalog selection, release readiness, target/source admission, exact proof CI and eligible credit under their existing authorities; an installed empty registry remains `research_ready: false`.
