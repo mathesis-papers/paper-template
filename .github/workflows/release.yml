@@ -164,7 +164,7 @@ jobs:
 
       - name: Check out
         if: steps.preview.outputs.skip != 'true'
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Python
         if: steps.preview.outputs.skip != 'true'
@@ -322,7 +322,7 @@ jobs:
       TBOOK_TRURETURING_SHA: ${{ needs.plan.outputs.trureturing_sha }}
     steps:
       - name: Check out
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/resolve-lock
         env:
           TRURETURING_TOKEN: ${{ secrets.TRURETURING_TOKEN }}
@@ -368,7 +368,7 @@ jobs:
         run: python3 tools/ci/cache_store.py export --baseline "$RUNNER_TEMP/build-cache-before.json" --out "$RUNNER_TEMP/release-videos"
 
       - name: Upload the shard's entries
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: release-videos-${{ github.run_attempt }}-${{ strategy.job-index }}
           path: ${{ runner.temp }}/release-videos
@@ -396,7 +396,7 @@ jobs:
       TBOOK_TRURETURING_SHA: ${{ needs.plan.outputs.trureturing_sha }}
     steps:
       - name: Check out
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/resolve-lock
         env:
           TRURETURING_TOKEN: ${{ secrets.TRURETURING_TOKEN }}
@@ -582,7 +582,7 @@ jobs:
         run: ./tbook cache export release/cache
 
       - name: Upload the release files
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: release
           path: release

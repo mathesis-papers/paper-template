@@ -4,15 +4,15 @@
   "version": "0.8.6",
   "files": {
     ".github/workflows/layer-mathesis-check.yml": {
-      "sha256": "6bc0a0f927b99d2c81e46f50e7cc918aeae5488cbc3c48f8db926032790d63be",
+      "sha256": "1aac4398e5fd5fdb0647db8aa7bb2c33716bfd39b6207c7539cb6678c329a251",
       "mode": "100644"
     },
     ".github/workflows/layer-mathesis-kernel-acceptance.yml": {
-      "sha256": "fe5c36311a8a5dfc7141bd39b9a57749aad8ec76231d5d835afe885df7cfc863",
+      "sha256": "661dacf399bd34e9332e0888bdfbf0209b5ea03fb62483891973b1b1c01e3a05",
       "mode": "100644"
     },
     ".github/workflows/layer-mathesis-zenodo.yml": {
-      "sha256": "9614353fbac9fbc787226663fe1017ee0704c171e5d30de40b0f45aad9786530",
+      "sha256": "bb024186e7159b03329dcd5be0b5d6ac07683f71aaacd7dd3cd02d99009261ad",
       "mode": "100644"
     },
     "docs/layer-mathesis/CHANGELOG.md": {
