@@ -1,6 +1,11 @@
 //! These fixtures never call publication or award credit. The caller supplies
 //! the exact core binary; kernel tests additionally need a prepared Linux slot.
-use mathesis_layer::{harness, layout::Layer, util::*};
+mod support;
+use mathesis_layer::{
+    harness,
+    layout::{self, Layer},
+    util::*,
+};
 use serde_json::{json as v, Value};
 use std::{
     fs,
@@ -255,6 +260,182 @@ fn real_core_setup_exports_both_profiles_preserves_authored_work_and_refuses_con
         before,
         "conflict must not leave a partial overlay"
     );
+}
+
+#[cfg(unix)]
+fn template_fixture() -> tempfile::TempDir {
+    use std::os::unix::fs::symlink;
+
+    // Copy the actual shipped inventory and front, not a hand-written paper or
+    // layout allowlist. A caller may supply the pristine published snapshot;
+    // otherwise the existing CI replays the candidate template inventory.
+    let source = std::env::var_os("MATHESIS_TEST_PAPER_TEMPLATE")
+        .map(PathBuf::from)
+        .unwrap_or_else(support::source_root);
+    let root = tempfile::tempdir().unwrap();
+    let (mut names, _, metadata) = layout::machinery(&source).unwrap();
+    names.extend(metadata);
+    names.extend(
+        strings(&layer().rules().unwrap()["front"])
+            .unwrap()
+            .into_iter()
+            .filter(|name| source.join(name).is_file()),
+    );
+    for name in names {
+        let original = source.join(&name);
+        let destination = root.path().join(&name);
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        if original.is_symlink() {
+            symlink(fs::read_link(original).unwrap(), destination).unwrap();
+        } else {
+            fs::copy(original, destination).unwrap();
+        }
+    }
+    root
+}
+
+#[test]
+#[cfg(unix)]
+fn real_core_setup_from_pristine_template_owns_standalone_layout_and_preserves_inputs() {
+    let Some(checker) = checker() else {
+        return;
+    };
+    let source = PathBuf::from(std::env::var_os("MATHESIS_TEST_PAPER_HARNESS_SOURCE").unwrap());
+    for profile in ["mathlib", "trureturing"] {
+        let root = template_fixture();
+        let root = root.path();
+        let setup = || {
+            support::cli(
+                root,
+                &[
+                    "harness-setup",
+                    "--repository",
+                    REPO,
+                    "--profile",
+                    profile,
+                    "--checker-source",
+                    source.to_str().unwrap(),
+                    "--checker-binary",
+                    checker.to_str().unwrap(),
+                ],
+            )
+        };
+        let check = || support::cli(root, &["check", "--layout-only"]);
+        let rejects = |name: &str, bytes: &str, message: &str| {
+            write(&root.join(name), bytes).unwrap();
+            let output = check();
+            assert!(
+                !output.status.success(),
+                "unexpected layout acceptance: {name}"
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains(message),
+                "{name}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            fs::remove_file(root.join(name)).unwrap();
+        };
+        ok(check());
+        let original = snapshot(root);
+        // No registry: ordinary uninstantiated templates still reject authored
+        // proof files and the reserved workflows, even with an environment dir.
+        rejects(
+            "lean/proofs/authored/Solution.lean",
+            "-- Uninstantiated proof fixture\n",
+            "requires a selected paper or installed target registry",
+        );
+        fs::remove_dir_all(root.join("lean")).unwrap();
+        write(&root.join("lean/environment/lean-toolchain"), "fixture\n").unwrap();
+        assert!(!check().status.success());
+        fs::remove_dir_all(root.join("lean")).unwrap();
+        rejects(
+            ".github/workflows/paper-proof.yml",
+            "name: Uninstantiated proof fixture\n",
+            "owns this proof workflow file",
+        );
+
+        // Exercise the actual setup command's all-or-nothing conflict handling.
+        write(
+            &root.join(".github/workflows/paper-publish.yml"),
+            "name: Existing owner workflow\n",
+        )
+        .unwrap();
+        let conflict = snapshot(root);
+        let output = setup();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains("preserving different existing .github/workflows/paper-publish.yml"));
+        assert_eq!(snapshot(root), conflict);
+        fs::remove_file(root.join(".github/workflows/paper-publish.yml")).unwrap();
+        assert_eq!(snapshot(root), original);
+
+        let result: Value = serde_json::from_str(&ok(setup())).unwrap();
+        assert_eq!(result["stage"], "workspace-installed");
+        assert_eq!(result["research_ready"], false);
+        assert_eq!(result["auto_merge"], false);
+        let registry_path = root.join("lean/targets.json");
+        let registry = json(&registry_path).unwrap();
+        assert_eq!(registry["targets"], v!({}));
+        assert_eq!(registry["auto_merge"], false);
+        ok(check());
+        for (name, bytes) in &original {
+            assert_eq!(&fs::read(root.join(name)).unwrap(), bytes, "{name:?}");
+        }
+        for name in ["paper.json", ".mathesis", "books"] {
+            assert!(!root.join(name).exists(), "setup must not invent {name}");
+        }
+        // Layout ownership does not create catalog/release readiness.
+        let output = support::cli(root, &["check", "--complete"]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains("unfilled template cannot prepare a paper release"));
+
+        write(
+            &root.join("lean/proofs/authored/Solution.lean"),
+            "-- Authored work; no admitted target or proof credit\n",
+        )
+        .unwrap();
+        write(
+            &root.join("lean/preparation/authored/source.md"),
+            "Original author source retained for later review.\n",
+        )
+        .unwrap();
+        let installed = snapshot(root);
+        let repeated: Value = serde_json::from_str(&ok(setup())).unwrap();
+        assert_eq!(repeated["research_ready"], false);
+        assert_eq!(snapshot(root), installed);
+        ok(check());
+
+        rejects("unexpected.txt", "unowned\n", "unknown root entry");
+        rejects(
+            ".github/workflows/unowned.yml",
+            "name: Unowned\n",
+            "not listed in an installed template manifest",
+        );
+        rejects(
+            "lean/proofs/authored/preparation.log",
+            "debris\n",
+            "preparation debris",
+        );
+        rejects(
+            "paper.pdf",
+            "unregistered record\n",
+            "unlisted in .mathesis/generated.json",
+        );
+        write(&root.join("books/unselected/book.toml"), "fixture\n").unwrap();
+        assert!(!check().status.success());
+        fs::remove_dir_all(root.join("books")).unwrap();
+        // Environment/workflow files alone cannot instantiate the proof layout.
+        let registry_bytes = fs::read(&registry_path).unwrap();
+        fs::remove_file(&registry_path).unwrap();
+        assert!(!check().status.success());
+        fs::create_dir(&registry_path).unwrap();
+        assert!(!check().status.success());
+        fs::remove_dir(&registry_path).unwrap();
+        fs::write(&registry_path, registry_bytes).unwrap();
+        ok(check());
+        assert_eq!(snapshot(root), installed);
+    }
 }
 
 #[cfg(unix)]

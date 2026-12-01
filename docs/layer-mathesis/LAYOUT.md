@@ -10,9 +10,12 @@ layer consistency workflow. A selected paper has exactly four zones:
 | 3 · Machinery | Upstream `template.toml` managed paths and installed layer managed paths | Template/layer maintainers, through `tbook template update`. Excluded namespaces are not permission to add local files: `docs/project/` and local skills are outside this layout. Managed files must be listed in the corresponding template manifest. |
 | 4 · Repository front | `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSE`, `PROJECT.md`, `site.toml`, `trureturing.lock.json`, `template.d/` | Publisher generates the README; maintainers configure the remaining front through the existing publisher/template interfaces. `template.d/` contains only installed layer configurations and manifests. |
 
-The selected paper's content zone also supports an optional author-owned
-`lean/` directory. Install it with the [native setup](HARNESS.md), which calls
-the existing core proof harness. Its two exported
+An optional author-owned `lean/` directory is available to selected papers and
+standalone proof workspaces. Install it with the [native setup](HARNESS.md),
+which calls the existing core proof harness. In a standalone workspace, the
+installed `lean/targets.json` file establishes layout ownership without catalog
+publication metadata. Registry presence establishes no target admission, source
+correspondence, proof truth or publication readiness. Its two exported
 workflows, `paper-proof.yml` and `paper-publish.yml` under `.github/workflows/`,
 belong to that paper. The proof area and these workflow files stay outside the
 template and frozen publisher manifests. The namespaced `lean/engineering/`
@@ -23,9 +26,12 @@ No other root entry is allowed. Git administrative data and ignored local
 build/dependency directories are working files, not a fifth committed zone.
 The checker inspects tracked files **and unignored new files**, including files
 that are tracked despite an ignore rule. It rejects unknown empty directories
-too. A repository without `paper.json` is an unfilled template: no paper record
-or book is required, but examples and debris are still forbidden. Its README
-links to this contract; `fill` replaces it with the selected paper's front.
+too. A repository without `paper.json` has no selected catalog paper: no paper
+record or book is required, but examples and debris are still forbidden. Without
+an installed target registry, it also rejects proof-area and proof-workflow
+additions. Installing the standalone harness leaves the catalog unselected;
+`check --complete` still requires a selected paper. Its README links to this
+contract; `fill` replaces it with the selected paper's front.
 
 ## Ownership and generated front
 

@@ -303,6 +303,9 @@ pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
     let rules = layer.rules()?;
     let (entries, roots, metadata) = machinery(root)?;
     let selected = root.join("paper.json").exists();
+    // The installed registry owns the standalone proof layout. Its presence is
+    // not catalog selection, target admission or proof validation.
+    let proof_owner = selected || root.join(proof::REGISTRY).is_file();
     let p = if selected {
         json(&safe(root, "paper.json")?)?
     } else {
@@ -515,8 +518,11 @@ pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
                 }
             }
             proof::AREA => {
-                if !selected {
-                    add(&name, "paper proof support requires a selected paper");
+                if !proof_owner {
+                    add(
+                        &name,
+                        "paper proof support requires a selected paper or installed target registry",
+                    );
                 }
                 if parts.len() == 1 && !m.is_dir() {
                     add(&name, "the paper proof area must be a directory");
@@ -529,8 +535,11 @@ pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
                 }
             }
             _ if proof::workflow_path(&name) => {
-                if !selected || !m.is_file() {
-                    add(&name, "a selected paper owns this proof workflow file");
+                if !proof_owner || !m.is_file() {
+                    add(
+                        &name,
+                        "a selected paper or installed target registry owns this proof workflow file",
+                    );
                 }
             }
             ".mathesis" => {

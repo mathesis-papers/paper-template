@@ -2,7 +2,7 @@
 [template]
 name = "mathesis"
 repo = "mathesis-papers/paper-template"
-version = "0.8.3"
+version = "0.8.4"
 tag_prefix = "mathesis-"
 [managed]
 paths = [

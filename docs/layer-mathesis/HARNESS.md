@@ -13,7 +13,16 @@ build Lean, Mathlib, Trureturing, Docker or media tools locally.
 
 ```sh
 bash docs/layer-mathesis/mathesis harness-setup --repository OWNER/PAPER --branch main
+bash docs/layer-mathesis/mathesis check --layout-only
 ```
+
+This standalone route needs no Mathesis catalog `paper.json`, book mapping or
+publication metadata. The installed `lean/targets.json` file establishes layout
+ownership of `lean/` and the two exported proof workflows. Layout checks enforce
+the existing file boundaries; registry presence does not validate target contents,
+source correspondence or proofs. An empty registry remains `research_ready: false`.
+Catalog selection still requires the publisher's paper record, and
+`check --complete` still rejects a workspace without a selected paper.
 
 When the launcher bootstraps repository-private Rust, later wrapper calls restore
 that same `.cache/mathesis-rust/` environment automatically, including calls that
@@ -196,7 +205,23 @@ the tests reuse setup's source/binary checks. They
 compare installed and prepared guides to the exact core snapshots, exercise both
 shared preflight actions with source/audit/target failures, and preserve the
 existing exact-target, maintenance, tampering and optional-library checks. The
-clean-parent replay test reuses the caller's installed Rust homes and release
+standalone layout regression copies the actual installed template inventories
+and repository front into a fresh directory, calls `harness-setup` with the real
+supplied checker, then invokes the native `check --layout-only` CLI. Both profiles
+must preserve original template files, authored proof/source files, registry and
+environment pins on repeat setup. Uninstantiated proof paths, workflow conflicts,
+unknown files, debris and unregistered publication files must still fail. To
+replay a pristine published template snapshot instead of the candidate inventory,
+set `MATHESIS_TEST_PAPER_TEMPLATE` to its existing local root; the test creates no
+catalog metadata and performs no download or tool installation. Run only this
+regression with the existing source/binary inputs:
+
+```sh
+cargo test --locked --manifest-path docs/layer-mathesis/native/Cargo.toml --test harness_assets --jobs 1 \
+  real_core_setup_from_pristine_template_owns_standalone_layout_and_preserves_inputs -- --nocapture
+```
+
+The clean-parent replay test reuses the caller's installed Rust homes and release
 target through one stable repository-private layout. Its parent PATH retains
 real host utilities and the system C linker and excludes Cargo, Rustup and rustc.
 A one-time setup prepares the checker under those private home aliases in the
