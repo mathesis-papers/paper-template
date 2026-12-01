@@ -18,7 +18,11 @@ pub fn workflow_path(name: &str) -> bool {
 }
 
 pub fn owned_path(name: &str) -> bool {
-    name == AREA || name.starts_with("lean/") || workflow_path(name)
+    name == AREA
+        || name.starts_with("lean/")
+        || WORKFLOWS
+            .iter()
+            .any(|path| Path::new(path).starts_with(name))
 }
 
 // Read-only projection of the harness registry for the book page. The harness

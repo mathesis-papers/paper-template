@@ -2,7 +2,7 @@
 
 ## [0.8.4] - 2026-12-01
 
-- Fix the documented standalone setup path: an installed `lean/targets.json` now establishes layout ownership of the existing proof area and its two workflows without requiring a Mathesis catalog `paper.json`. Keep catalog selection, release readiness, target/source admission, exact proof CI and eligible credit under their existing authorities; an installed empty registry remains `research_ready: false`.
+- Fix the documented standalone setup path: an installed `lean/targets.json` now establishes layout ownership of the existing proof area, its two workflows and their required parent directories without requiring a Mathesis catalog `paper.json`. Keep catalog selection, release readiness, target/source admission, exact proof CI and eligible credit under their existing authorities; an installed empty registry remains `research_ready: false`.
 - Add a real-core native regression from the shipped template inventory through `harness-setup` and `check --layout-only`, with an optional local published-template snapshot. Cover repeat preservation of authored/source/registry/environment bytes, uninstantiated-template restrictions, unknown files, conflicts and publication boundaries; retain selected-paper behavior. Update operator instructions and the owned crate/layer version. Core 550, kernel assets, environment and Chrono tool pins are unchanged. Native and engineering-runner validation must run after rebuilding the corrected runtime; this source change alone supplies no runtime acceptance.
 
 ## [0.8.3] - 2026-12-01

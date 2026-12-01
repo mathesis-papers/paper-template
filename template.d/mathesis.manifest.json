@@ -16,7 +16,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/CHANGELOG.md": {
-      "sha256": "9f92617bccea02250f322a1050f25def4d24489beeaf1fce0ac0aa2af1ab2129",
+      "sha256": "5d6b7770b220eaec2806c9f913478be026ef24546954e5bdb390eb3dbd6d8eb4",
       "mode": "100644"
     },
     "docs/layer-mathesis/CONTRIBUTE.md": {
@@ -256,7 +256,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/layout.rs": {
-      "sha256": "589b07905b337b7b837f47d5caff7707773106918bdc5aee895553425d1cd886",
+      "sha256": "8fb57030047fb0b9088eeed44dafd86300b08aa6d52d1b8bbce39deab91e8bc2",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/lib.rs": {
@@ -280,7 +280,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/proof.rs": {
-      "sha256": "2911b30c055b7062be0c6e34222fa3ba9249e44af4becb87a336b2757b33ed48",
+      "sha256": "b2e40c5e473410a5b050088ce636a69efefe5a99259cca9922bbd45a048f1c69",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/src/requests.rs": {

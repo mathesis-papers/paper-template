@@ -441,9 +441,10 @@ pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
         let m = fs::symlink_metadata(&path)?;
         let is_file = m.is_file() || m.file_type().is_symlink();
         let machine = entries.contains(&name);
+        let proof_directory = proof_owner && m.is_dir() && proof::owned_path(&name);
         let frozen = record_path(&name, &rules) && hashes.contains_key(&name);
         let historic = history.contains_key(&name);
-        if parts.len() == 1 && !allowed.contains(&name) {
+        if parts.len() == 1 && !allowed.contains(&name) && !proof_directory {
             add(&name, "four zones: unknown root entry");
         }
         let exempt = name == "paper.pdf"
@@ -577,6 +578,7 @@ pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
                 }
             }
             _ if machine
+                || proof_directory
                 || (m.is_dir() && entries.iter().any(|n| n.starts_with(&(name.clone() + "/")))) =>
             {
                 ()
