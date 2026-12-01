@@ -1,8 +1,8 @@
 # Upstream release requirement
 
-The combined template uses books template `v1.29.2` at
-`e2186a61441bb9322737bbbb80795f91eb117d81`. Use
-`./tbook template update --layer upstream --to v1.29.2` for the book engine.
+The combined template uses books template `v1.31.0` at
+`6dcdb62dce8a87f7a05541cca9382d79bdf45e16`. Use
+`./tbook template update --layer upstream --to v1.31.0` for the book engine.
 The Mathesis layer has its own version, manifest and update command.
 
 When upgrading an existing selected paper from 0.8.2, upstream may report a

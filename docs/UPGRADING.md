@@ -62,6 +62,21 @@ git 历史指 `HEAD` 可达的全部提交，包括以合并提交（merge commi
 
 若清单因模板、工具或共享运行时改动而覆盖大部分或全部浏览器套件，不要在本地串行执行；停止并交给 CI 的并行矩阵验证。完整本地测试只能在用户明确要求时运行。
 
+### 配置工具浏览器分片
+
+在书库自己的 `site.toml` 中设置分片上限。例如，最多派发三个工具浏览器作业：
+
+```toml
+[ci]
+tool_browser_shards = 3
+```
+
+该值须为正整数，缺省为 8。计划器按实际选中的测试类分片，每个类执行一次。空选择跳过浏览器作业和安装。配置变更在下一次选测时生效。
+
+模板源仓负责共享工具的浏览器回归。下游根据可见书籍使用的 HTML、EPUB、脚本图、Slidev、立体影片和可视化选择相应的浏览器回归。隐藏的参考书仍可供有明确依赖的可见书籍套件读取。解隐藏会选择新增可见书籍的校验和构建。影片、静帧及书籍可视化各自沿用现有分片规则。
+
+下游的变更前后都没有可见书籍、自定义站点页面或 `static/` 内容时，书库只按显式依赖检查模板托管范围外的独立稿件或证明文件。模板与工具改动以及活跃书库中的未知路径仍按原有规则选测。
+
 ## 3. 自动升级 PR
 
 `.github/workflows/template-sync.yml` 每周检查模板的新版本，执行升级并开 PR（分支 `template-update/<version>`）；PR 标题使用 `chore(template): …`，有冲突时在摘要中标注 `[conflicts]`，`.template-new` 文件一并提交供合并。没有更新的发布时（见第 2 节，不会倒退）什么也不改，不开 PR。在 PR 分支上删掉了不需要的新托管文件时，用合并提交合入，不要 squash（见第 2 节），否则下一次运行会重新安装它并再开 PR。模板仓库至少发布过一个版本（tag `vX.Y.Z`）后它才会工作。
@@ -179,3 +194,31 @@ TBOOK_ROOT=/path/to/layer-source /path/to/tbook template manifest --layer exampl
 此前未列在旧/新清单中的托管目录文件只会在 `status` 显示为“多出”，升级保留它们：
 `plan_update` 只遍历两份清单文件名的并集。若上游以后新增同名文件，会按新增冲突处理。
 层预留前缀使所有权明确，避免这种未来碰撞；上游升级也不复制源仓库的 `template.d/`。
+
+### 由模板层提供项目页面
+
+从 v1.30.0 起，中间模板可以在 `template.d/<name>.toml` 的 `[managed].paths` 中认领
+`pages/chrono/` 一类独立目录并分发首页、子页和样式。宿主在自己的 `site.toml` 中选择
+`homepage = "pages/chrono/home.html"` 并用 `[site.mounts]` 把该目录发布到 `project/`。
+生成书目使用 `library/`。可通过 `stylesheet = "project/site-theme.css"` 让书目和书籍浏览入口使用同一主题。
+宿主也可以把自己的首页放到 `pages/local/`，修改 `homepage` 指向该文件，继续通过层安装和更新其余页面与样式。
+完整配置见 [站点结构](ARCHITECTURE.md#6-站点结构_site)。
+
+### 挂载 Nyx Assistant SDK 已构建的官网
+
+在 SDK 的现有检出中运行其网站工作流使用的 `npm ci` 和 `npm run build:site`。
+在站点宿主运行 `./tbook build site` 前，把这次构建完整的 `site/dist/` 放到宿主仓库的
+`site/dist/`。在宿主配置中添加：
+
+```toml
+[site]
+homepage = "pages/home.html"
+
+[site.mounts]
+sdk = "site/dist"
+```
+
+在 `pages/home.html` 使用 `<a href="sdk/">Nyx Assistant SDK</a>` 提供入口，或使用相对地址
+`sdk/` 跳转。SDK 原有的语言页、样式和脚本一起发布，在项目 Pages 前缀下继续使用自己的相对路径。
+用 `./tbook serve` 预览 `/<repo>/sdk/`、`/<repo>/sdk/zh/` 和 `/<repo>/sdk/en/`。
+SDK 的生产命令与输出路径见其 [网站工作流](https://github.com/ChronoAIProject/nyx-assistant-sdk/blob/dev/.github/workflows/pages.yml)。

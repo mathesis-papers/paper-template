@@ -77,7 +77,7 @@ native_check_keep_seconds: 0
 project_guide: ''
 publisher_workflow: Release
 release_plan: {}
-repository: "the-omega-institute/trureturing-books-template"
+repository: "mathesis-papers/paper-template"
 required_check: Check
 roadmap_actions_lock: false
 strict_host_adapters: {}

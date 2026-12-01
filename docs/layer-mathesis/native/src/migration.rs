@@ -65,7 +65,7 @@ pub fn migrate(layer: &Layer, root: &Path, version: &str) -> Result<Vec<String>>
             Ok(vec![format!("Four-zone layout: {} legacy entries can be archived outside the repository; {} owner repairs reported. Condense statement review into .mathesis/REVIEW.md, then run mathesis tidy --dry-run/--apply, front and check. Paper-record/content bytes preserved.",moves.len(),protected.len())])
         }
         "0.6.0" => {
-            if !root.join(".mathesis/book.json").is_file() {
+            if !root.join("paper.json").is_file() || !root.join(".mathesis/book.json").is_file() {
                 return Ok(vec![]);
             }
             let mapping = json(&safe(root, ".mathesis/book.json")?)?;

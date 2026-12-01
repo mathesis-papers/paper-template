@@ -8,7 +8,7 @@ layer consistency workflow. A selected paper has exactly four zones:
 | 1 · Paper record | `paper.json`, `CITATION.cff`, `paper.pdf`, `source.archive`, `manuscript/`, `formalization/nodes.json`, `LICENSES/`, `.mathesis/`, optional `versions/` | The Mathesis publisher imports frozen files. `.mathesis/generated.json` is the unchanged catalog manifest; `.mathesis/book.json` is the integration mapping. Paper-sync maintains the sole statement comparison record, either `.mathesis/REVIEW.md` or `.mathesis/review.json`. A migrated collection retains immutable version snapshots with the separate collection-history inventory described below. |
 | 2 · Content | One selected book at `books/<slug>/`: `book.toml`, `zh/`, `en/`, `figures/`, `viz/`, `films/`, `slides/`, `assets/`. The two optional upstream references may also be present. | Author or preparing agent. The slug is `paper.json`'s work id. A shorter slug requires a nonempty `short_slug_reason` in the book mapping. Persist empty media directories with `.gitkeep`, as fill does. |
 | 3 · Machinery | Upstream `template.toml` managed paths and installed layer managed paths | Template/layer maintainers, through `tbook template update`. Excluded namespaces are not permission to add local files: `docs/project/` and local skills are outside this layout. Managed files must be listed in the corresponding template manifest. |
-| 4 · Repository front | `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSE`, `PROJECT.md`, `site.toml`, `trureturing.lock.json`, `template.d/` | Publisher generates the README; maintainers configure the remaining front through the existing publisher/template interfaces. `template.d/` contains only installed layer configurations and manifests. |
+| 4 · Repository front | `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSE`, `PROJECT.md`, `site.toml`, `trureturing.lock.json`, `template.d/` | The host owns its README until the publisher selects a catalog paper and generates its front. Maintainers configure the remaining front through the existing publisher and template interfaces. `template.d/` contains only installed layer configurations and manifests. |
 
 An optional author-owned `lean/` directory is available to selected papers and
 standalone proof workspaces. Install it with the [native setup](HARNESS.md),
@@ -72,7 +72,8 @@ guide against its generator. The guide supplies site and per-language reading
 links, source slides and visualizations, comparison/status links and this zone
 map. The catalog prefix retains title, original authors, abstract, DOI, licence,
 Mathesis page and public formalization status. `mathesis front` refreshes only
-the generated front. Zenodo preparation exports the original catalog prefix,
+the selected paper's generated front. Install and update migrations preserve
+the README in a host without `paper.json`. Zenodo preparation exports the original catalog prefix,
 so the frozen upload bytes continue to match the catalog manifest.
 
 With mapped results, keep exactly one comparison record. Markdown uses one row
@@ -106,8 +107,8 @@ from synchronization. The restored example directories therefore remain the
 pinned local fixtures while template and layer machinery updates proceed.
 Updates also preserve the layout of existing papers without the references.
 
-The 0.5.0 migration previews `mathesis tidy --dry-run` and refreshes the front;
-it does not silently remove repository-owned work during a template update.
+The 0.5.0 migration previews `mathesis tidy --dry-run` and refreshes the
+selected paper's front. The preview leaves repository-owned work in place.
 Run `mathesis tidy --apply` once to move violations into a newly created archive
 **outside** the repository (or choose an external `--archive`). Dry-run writes
 nothing. Both modes show the same plan. Tidy preserves the selected book and

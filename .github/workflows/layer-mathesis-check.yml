@@ -9,6 +9,7 @@ permissions:
 jobs:
   harness-assets:
     name: Runnable paper harness assets
+    if: github.repository == 'mathesis-papers/paper-template'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -38,9 +39,6 @@ jobs:
           cargo test --locked --jobs 1 --manifest-path docs/layer-mathesis/native/Cargo.toml \
             --test harness_assets -- --nocapture
       - name: Replay real composed engineering first use with the existing native authorities
-        # This layer also ships to paper repositories; external-tool acceptance
-        # belongs only to the Mathesis template's existing native job.
-        if: github.repository == 'mathesis-papers/paper-template'
         env:
           MATHESIS_TEST_PAPER_HARNESS: ${{ github.workspace }}/.cache/mathesis-harness-tests/release/mathesis-proof-harness
           MATHESIS_TEST_PAPER_HARNESS_SOURCE: ${{ github.workspace }}/.cache/paper-harness-checker
@@ -71,7 +69,7 @@ jobs:
             all(.frames[]; .process_exit_code == 0 and .header.exit_code == 0)' \
             "$MATHESIS_TEST_HARNESS_EVIDENCE/real-engineering-first-use/receipt.json"
       - name: Preserve original non-credit engineering first-use evidence
-        if: always() && github.repository == 'mathesis-papers/paper-template'
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: template-engineering-first-use-${{ github.run_id }}-${{ github.run_attempt }}
@@ -80,7 +78,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Clean disposable engineering acceptance files
-        if: always() && github.repository == 'mathesis-papers/paper-template'
+        if: always()
         shell: bash
         run: rm -rf "$RUNNER_TEMP/mathesis-engineering-mise" "$RUNNER_TEMP/mathesis-engineering-evidence"
   check:
@@ -90,30 +88,41 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/mathesis-native-target
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
+        if: github.repository == 'mathesis-papers/paper-template' || hashFiles('paper.json') != ''
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@1.91.1
         with:
-          components: rustfmt
+          components: ${{ github.repository == 'mathesis-papers/paper-template' && 'rustfmt' || '' }}
       - name: Install the existing external book and Pandoc dependencies
+        if: github.repository == 'mathesis-papers/paper-template' || hashFiles('paper.json') != ''
         run: |
           python -m pip install -r requirements.txt
           echo "PANDOC=$(python -c 'import pypandoc; print(pypandoc.get_pandoc_path())')" >> "$GITHUB_ENV"
-      - name: Check and test the native layer
+      - name: Check and test the native layer in its source repository
+        if: github.repository == 'mathesis-papers/paper-template'
         run: |
           cargo fmt --manifest-path docs/layer-mathesis/native/Cargo.toml --all --check
           if [ -f paper.json ]; then export MATHESIS_TEST_PAPER="$PWD"; fi
           cargo test --locked --manifest-path docs/layer-mathesis/native/Cargo.toml --jobs 1
+      - name: Build the installed layout checker
+        if: github.repository != 'mathesis-papers/paper-template'
+        run: cargo build --locked --manifest-path docs/layer-mathesis/native/Cargo.toml --jobs 1
+      - name: Select the built native layer
+        run: |
           echo "MATHESIS_LAYER_BIN=$CARGO_TARGET_DIR/debug/mathesis-layer" >> "$GITHUB_ENV"
           echo 'MATHESIS_LAYER_NO_BUILD=1' >> "$GITHUB_ENV"
       - name: Check four-zone layout, paper record and bilingual book mapping
         run: |
-          bash docs/layer-mathesis/mathesis check --layout-only
-          if [ ! -f paper.json ]; then
-            ./tbook template manifest --layer mathesis --check
-            echo 'Layer source: publisher has not selected a paper.'
-            exit 0
+          if [ -f paper.json ]; then
+            bash docs/layer-mathesis/mathesis check
+            ./tbook check
+          else
+            bash docs/layer-mathesis/mathesis check --layout-only
           fi
-          bash docs/layer-mathesis/mathesis check
-          ./tbook check
+      - name: Verify the Mathesis source release inventory
+        if: github.repository == 'mathesis-papers/paper-template'
+        run: ./tbook template manifest --layer mathesis --check
