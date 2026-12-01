@@ -290,7 +290,13 @@ condition and is never guessed stale from its age.
 The existing upstream container deliberately has no compiler. When Cargo is
 absent, the launcher reuses or bootstraps an isolated toolchain under ignored
 `.cache/mathesis-rust/`; it does not alter the user's shell profile or upstream
-image. The rustup 1.28.2 installer is downloaded over HTTPS and checked against
+image. When no caller Cargo is available, each invocation restores an existing
+private installation's `CARGO_HOME`, `RUSTUP_HOME` and PATH before either the
+cached-runtime or supplied-runtime fast path. Thus subsequent native harness
+commands inherit the same Rust environment without another bootstrap. A layer
+cache miss with `MATHESIS_LAYER_NO_BUILD=1` still fails, and an explicit checker
+binary still bypasses core toolchain provisioning and compilation.
+The rustup 1.28.2 installer is downloaded over HTTPS and checked against
 host-specific SHA-256 values in the launcher, then installs Rust 1.91.1 with the
 minimal profile. Linux x86-64/ARM64 and macOS x86-64/ARM64 are supported. A C
 linker is required for a source build; unsupported hosts or unavailable build

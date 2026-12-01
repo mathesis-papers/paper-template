@@ -15,6 +15,14 @@ build Lean, Mathlib, Trureturing, Docker or media tools locally.
 bash docs/layer-mathesis/mathesis harness-setup --repository OWNER/PAPER --branch main
 ```
 
+When the launcher bootstraps repository-private Rust, later wrapper calls restore
+that same `.cache/mathesis-rust/` environment automatically, including calls that
+reuse a cached or supplied layer binary. The parent shell needs no PATH or
+profile change. An already available caller Cargo keeps its existing environment.
+Repeat the same setup command from a new shell to replay installation; authored
+paper files remain unchanged. The launcher does not bootstrap Rust on a layer
+cache hit or in explicit checker-binary mode.
+
 This creates real `lean/environment/lean-toolchain`, `lakefile.toml` and
 `lake-manifest.json`, the native `lean/targets.json` registry, concrete
 `.github/workflows/paper-proof.yml` and `paper-publish.yml`, the core's current
@@ -184,11 +192,26 @@ cargo test --locked --manifest-path docs/layer-mathesis/native/Cargo.toml --test
 
 The source checkout must be clean at the locked core revision, outside the paper
 repository. The caller explicitly trusts that binary as built from that source;
-the tests reuse setup's source/binary checks and never build it themselves. They
+the tests reuse setup's source/binary checks and require the prepared release
+checker to remain unchanged through Cargo's normal cache checks. They
 compare installed and prepared guides to the exact core snapshots, exercise both
 shared preflight actions with source/audit/target failures, and preserve the
 existing exact-target, maintenance, tampering and optional-library checks. The
-owned **Runnable paper harness assets** job builds and tests this same pin.
+clean-parent replay test also reuses the caller's installed Rust homes and
+prepared release target through the repository-private layout. It clears the
+parent environment, exercises cached and supplied layer binaries with
+`MATHESIS_LAYER_NO_BUILD=1`, repeats setup without `--checker-binary`, and delegates
+`paper-prepare` to the actual pinned core. It checks authored bytes, prepared
+workspace links, unchanged checker bytes/mtime and unchanged installed toolchains;
+no second toolchain or build cache is created. Prepare the locked Rust toolchain
+and release checker first, as in the existing CI job. To run only this regression:
+
+```sh
+cargo test --locked --manifest-path docs/layer-mathesis/native/Cargo.toml --test harness_assets --jobs 1 \
+  clean_parent_replays_private_rust_through_cached_and_supplied_runtimes -- --nocapture
+```
+
+The owned **Runnable paper harness assets** job builds and tests this same pin.
 Results previously obtained with `3e1873a…` do not accept this pin; rerun the
 current-core tests and the existing CI gates. No current-core runtime, kernel or
 CI acceptance is inferred from the static asset comparison.
