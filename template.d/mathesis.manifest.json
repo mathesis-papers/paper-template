@@ -4,7 +4,7 @@
   "version": "0.8.4",
   "files": {
     ".github/workflows/layer-mathesis-check.yml": {
-      "sha256": "9c38ca06ba45a21d71c85307687c54dac08a3a1d3f3b8dd67956262c7bfd8ef0",
+      "sha256": "cf9844eed6f214a130547ecd6b6116f291adf991b4a33fdb680fda25c8f52a3c",
       "mode": "100644"
     },
     ".github/workflows/layer-mathesis-kernel-acceptance.yml": {
@@ -16,7 +16,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/CHANGELOG.md": {
-      "sha256": "5d6b7770b220eaec2806c9f913478be026ef24546954e5bdb390eb3dbd6d8eb4",
+      "sha256": "57e481084f50ca77c7ee11e42e74ce0edd26ad34414bd9b13800ded0670cfc8f",
       "mode": "100644"
     },
     "docs/layer-mathesis/CONTRIBUTE.md": {
@@ -24,7 +24,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/HARNESS.md": {
-      "sha256": "9aba071eaede1f5652371bd21bd7df311c9fabb872f40bd06ca2bafda8db3c44",
+      "sha256": "98d34c737322928c4d10f97f098195998ac03f1d98f439ecb233e5b45ad4b194",
       "mode": "100644"
     },
     "docs/layer-mathesis/LAYOUT.md": {
@@ -304,7 +304,7 @@
       "mode": "100644"
     },
     "docs/layer-mathesis/native/tests/harness_assets.rs": {
-      "sha256": "66f1f62c638ac0094fd41b043392057f913313e5a78abf2b82486a30637afa02",
+      "sha256": "f35ecbf179440822915ea255cc530a4149a607f42fe89e1b80de2ec4ebdfa5b2",
       "mode": "100644"
     },
     "docs/layer-mathesis/native/tests/site_media.rs": {

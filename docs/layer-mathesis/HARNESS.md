@@ -221,6 +221,45 @@ cargo test --locked --manifest-path docs/layer-mathesis/native/Cargo.toml --test
   real_core_setup_from_pristine_template_owns_standalone_layout_and_preserves_inputs -- --nocapture
 ```
 
+For the composed engineering route, prepare the same exact core source/binary
+and a precompiled Mise **2026.12.0**, then explicitly opt in:
+
+```sh
+export MATHESIS_TEST_MISE=/absolute/path/to/prepared/mise
+export MATHESIS_TEST_HARNESS_EVIDENCE=/absolute/external/ci-artifact-directory
+cargo test --locked --manifest-path docs/layer-mathesis/native/Cargo.toml --test harness_assets --jobs 1 \
+  real_engineering_first_use_reports_inner_layout_success -- --exact --ignored --nocapture
+test -s "$MATHESIS_TEST_HARNESS_EVIDENCE/real-engineering-first-use/receipt.json"
+```
+
+This ignored fixture copies the actual template inventory, calls native
+`harness-setup` with the explicit checker source/binary, runs the official shipped
+`lean/engineering/` Mise installer and feeds the unchanged `paper-layout.json`
+to `chrono-harness run-command-v1`. It requires outer process success, framed
+inner `exit_code: 0`, exact stdout/stderr byte counts and the actual layout-success
+body. It verifies the installed runner against the shipped platform hash,
+engineering working directory, unchanged child `HOME`, absent `paper.json`, empty
+target registry, `research_ready: false`, and repeat preservation of authored
+source/proofs and every installed pin. Setup uses the prepared native executables;
+the fixture invokes no Cargo, bootstrap, Lean or model. The official installer
+may download only its selected pinned runner.
+
+Mise config, data, cache, state, temporary storage, system paths and trust are
+scoped to disposable fixture directories through `MISE_*`; no global trust or
+configuration is written. Original process outputs, framed bytes and the fixture
+inventory are retained before assertions. The passing non-credit receipt is
+written only after every assertion. Ordinary native tests do not select this
+fixture or install external tools.
+
+Only `mathesis-papers/paper-template` opts in through the existing **Runnable
+paper harness assets** job in `layer-mathesis-check.yml`, reusing that job's native
+target and pinned Core 550 checkout. The job verifies the official Mise Linux
+archive hash from the [2026.12.0 release](https://github.com/jdx/mise/releases/tag/v2026.12.0),
+requires the receipt to reject a zero-test filter, and uploads original evidence
+even on failure. Paper repositories keep the existing ordinary tests without
+this download. This candidate needs a fresh remote run; source/static checks
+alone do not establish composed runtime acceptance.
+
 The clean-parent replay test reuses the caller's installed Rust homes and release
 target through one stable repository-private layout. Its parent PATH retains
 real host utilities and the system C linker and excludes Cargo, Rustup and rustc.

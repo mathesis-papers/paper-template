@@ -438,6 +438,214 @@ fn real_core_setup_from_pristine_template_owns_standalone_layout_and_preserves_i
     }
 }
 
+#[test]
+#[cfg(unix)]
+#[ignore = "external opt-in: needs prepared Mise and downloads the official pinned runner"]
+fn real_engineering_first_use_reports_inner_layout_success() {
+    let checker = checker().expect("MATHESIS_TEST_PAPER_HARNESS is required");
+    let source = PathBuf::from(std::env::var_os("MATHESIS_TEST_PAPER_HARNESS_SOURCE").unwrap());
+    let mise =
+        PathBuf::from(std::env::var_os("MATHESIS_TEST_MISE").expect("prepared Mise required"))
+            .canonicalize()
+            .unwrap();
+    let paper_fixture = template_fixture();
+    let root = paper_fixture.path().canonicalize().unwrap();
+    let original = snapshot(&root);
+    let (_temporary, evidence) = output_directory("real-engineering-first-use");
+    let setup = |name: &str| {
+        let output = support::cli(
+            &root,
+            &[
+                "harness-setup",
+                "--repository",
+                REPO,
+                "--checker-source",
+                source.to_str().unwrap(),
+                "--checker-binary",
+                checker.to_str().unwrap(),
+            ],
+        );
+        record_command(&evidence, name, &output);
+        preserve_fixture(&root, &evidence);
+        let result: Value = serde_json::from_str(&ok(output)).unwrap();
+        assert_eq!(result["stage"], "workspace-installed");
+        assert_eq!(result["research_ready"], false);
+        result
+    };
+    setup("native-setup");
+    for (name, bytes) in &original {
+        assert_eq!(&fs::read(root.join(name)).unwrap(), bytes, "{name:?}");
+    }
+    write(
+        &root.join("lean/proofs/authored/Solution.lean"),
+        "-- Authored fixture; no admitted target or proof credit\n",
+    )
+    .unwrap();
+    write(
+        &root.join("lean/preparation/authored/source.md"),
+        "Original authored source retained for later admission.\n",
+    )
+    .unwrap();
+    let installed = snapshot(&root);
+    let checker_before = (
+        digest(&checker).unwrap(),
+        fs::metadata(&checker).unwrap().modified().unwrap(),
+    );
+    let engineering = root.join("lean/engineering");
+    // Keep all Mise storage/trust private, outside the paper inventory. Forward
+    // HOME unchanged and inherit no credentials, model settings or tool overrides.
+    let mise_fixture = tempfile::tempdir().unwrap();
+    let private = mise_fixture.path().canonicalize().unwrap();
+    let home = std::env::var_os("HOME").expect("caller HOME required");
+    let path = std::env::join_paths(
+        [mise.parent().unwrap().to_owned()]
+            .into_iter()
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let mise_command = || {
+        let mut command = Command::new(&mise);
+        command
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .env("MATHESIS_LAYER_BIN", env!("CARGO_BIN_EXE_mathesis-layer"))
+            .env("MATHESIS_LAYER_NO_BUILD", "1")
+            .env("MISE_CEILING_PATHS", &root)
+            .env("MISE_TRUSTED_CONFIG_PATHS", &engineering)
+            .env(
+                "MISE_GLOBAL_CONFIG_FILE",
+                private.join("config/config.toml"),
+            )
+            .env("MISE_GLOBAL_CONFIG_ROOT", private.join("config"))
+            .env(
+                "MISE_SYSTEM_CONFIG_FILE",
+                private.join("system/config.toml"),
+            )
+            .env("TMPDIR", private.join("tmp"))
+            .current_dir(&root)
+            .arg("-C")
+            .arg(&engineering);
+        for (key, directory) in [
+            ("MISE_CONFIG_DIR", "config"),
+            ("MISE_DATA_DIR", "data"),
+            ("MISE_CACHE_DIR", "cache"),
+            ("MISE_STATE_DIR", "state"),
+            ("MISE_TMP_DIR", "tmp"),
+            ("MISE_SYSTEM_CONFIG_DIR", "system"),
+            ("MISE_SYSTEM_DATA_DIR", "system-data"),
+            ("MISE_SYSTEM_PLUGINS_DIRS", "system-plugins"),
+        ] {
+            fs::create_dir_all(private.join(directory)).unwrap();
+            command.env(key, private.join(directory));
+        }
+        command
+    };
+    let version = mise_command().arg("--version").output().unwrap();
+    record_command(&evidence, "mise-version", &version);
+    let version = ok(version);
+    assert!(version.starts_with("2026.12.0 "), "{version}");
+    let pins: toml::Value = toml::from_str(
+        &fs::read_to_string(engineering.join(".config/mise/conf.d/chrono-harness.toml")).unwrap(),
+    )
+    .unwrap();
+    let runner = &pins["tools"]["http:chrono-harness"];
+    let platform = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("linux", "x86_64") => "linux-x64",
+        ("macos", "aarch64") => "macos-arm64",
+        _ => panic!("use an officially pinned runner platform"),
+    };
+    let runner_sha256 = runner["platforms"][platform]["checksum"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("sha256:")
+        .unwrap();
+    let mut frames = Vec::new();
+    for attempt in 1..=2 {
+        setup(&format!("native-setup-repeat-{attempt}"));
+        let output = mise_command()
+            .args(["run", "harness-setup"])
+            .output()
+            .unwrap();
+        record_command(&evidence, &format!("official-install-{attempt}"), &output);
+        ok(output);
+        let output = mise_command()
+            .args(["which", "chrono-harness"])
+            .output()
+            .unwrap();
+        record_command(&evidence, &format!("runner-path-{attempt}"), &output);
+        let executable = PathBuf::from(ok(output).trim()).canonicalize().unwrap();
+        assert!(executable.starts_with(&private));
+        assert_eq!(digest(&executable).unwrap(), runner_sha256);
+        let output = mise_command()
+            .args([
+                "exec",
+                "--",
+                "sh",
+                "-c",
+                "test \"$HOME\" = \"$1\" && pwd -P",
+                "fixture",
+            ])
+            .arg(&home)
+            .output()
+            .unwrap();
+        record_command(&evidence, &format!("child-context-{attempt}"), &output);
+        assert_eq!(ok(output).trim(), engineering.to_str().unwrap());
+
+        // Execute the shipped CommandSpec without rewriting it. Per alpha.32's
+        // documented frame, outer zero alone says nothing about inner success.
+        let output = mise_command()
+            .args(["exec", "--", "chrono-harness", "run-command-v1"])
+            .stdin(fs::File::open(engineering.join("paper-layout.json")).unwrap())
+            .output()
+            .unwrap();
+        record_command(&evidence, &format!("paper-layout-{attempt}"), &output);
+        preserve_fixture(&root, &evidence);
+        assert!(output.status.success(), "{output:?}");
+        let end = output.stdout.iter().position(|b| *b == b'\n').unwrap();
+        let header: Value = serde_json::from_slice(&output.stdout[..end]).unwrap();
+        let stdout_length = usize::try_from(header["stdout_length"].as_u64().unwrap()).unwrap();
+        let stderr_length = usize::try_from(header["stderr_length"].as_u64().unwrap()).unwrap();
+        let body = &output.stdout[end + 1..];
+        assert_eq!(body.len(), stdout_length + stderr_length);
+        let (stdout, stderr) = body.split_at(stdout_length);
+        assert_eq!(header["exit_code"], 0, "{header}: {output:?}");
+        assert_eq!(stdout, b"Mathesis layout: four zones OK\n");
+        assert_eq!(stderr, b"");
+        frames
+            .push(v!({"attempt":attempt,"process_exit_code":output.status.code(),"header":header}));
+        assert!(!root.join("paper.json").exists());
+        let registry = json(&root.join("lean/targets.json")).unwrap();
+        assert_eq!(registry["targets"], v!({}));
+        assert!(registry["primary"].is_null());
+        assert_eq!(registry["auto_merge"], false);
+        assert_eq!(
+            snapshot(&root),
+            installed,
+            "preserve authored work and all pins"
+        );
+    }
+    assert_eq!(
+        (
+            digest(&checker).unwrap(),
+            fs::metadata(&checker).unwrap().modified().unwrap()
+        ),
+        checker_before
+    );
+    // This receipt exists only after all positive assertions. CI requires it so
+    // a misspelled --exact test filter cannot pass by selecting zero tests.
+    write_json(
+        &evidence.join("receipt.json"),
+        &v!({"status":"passed","credit":false,"research_ready":false,
+            "paper_json_present":false,"targets":{},"repeat_preserved":true,
+            "child_home_forwarded":true,"working_directory":engineering,
+            "core_revision":harness::lock(&layer()).unwrap()["core"]["revision"],
+            "mise_version":version.trim(),"runner_version":runner["version"].as_str().unwrap(),
+            "runner_sha256":runner_sha256,"frames":frames}),
+    )
+    .unwrap();
+}
+
 #[cfg(unix)]
 fn launcher_fixture(root: &Path) -> PathBuf {
     let assets = layer().assets;

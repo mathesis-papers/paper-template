@@ -37,6 +37,52 @@ jobs:
         run: |
           cargo test --locked --jobs 1 --manifest-path docs/layer-mathesis/native/Cargo.toml \
             --test harness_assets -- --nocapture
+      - name: Replay real composed engineering first use with the existing native authorities
+        # This layer also ships to paper repositories; external-tool acceptance
+        # belongs only to the Mathesis template's existing native job.
+        if: github.repository == 'mathesis-papers/paper-template'
+        env:
+          MATHESIS_TEST_PAPER_HARNESS: ${{ github.workspace }}/.cache/mathesis-harness-tests/release/mathesis-proof-harness
+          MATHESIS_TEST_PAPER_HARNESS_SOURCE: ${{ github.workspace }}/.cache/paper-harness-checker
+          MATHESIS_TEST_MISE: ${{ runner.temp }}/mathesis-engineering-mise/mise/bin/mise
+          MATHESIS_TEST_HARNESS_EVIDENCE: ${{ runner.temp }}/mathesis-engineering-evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mise_root="$RUNNER_TEMP/mathesis-engineering-mise"
+          install -d -m 700 "$mise_root" "$MATHESIS_TEST_HARNESS_EVIDENCE"
+          # Official precompiled v2026.12.0 archive. Digest verified against the
+          # release's SHASUMS256.txt; no activation or global Mise configuration.
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 180 \
+            https://github.com/jdx/mise/releases/download/v2026.12.0/mise-v2026.12.0-linux-x64.tar.gz \
+            -o "$mise_root/mise.tar.gz"
+          printf '%s  %s\n' 2801676c78603a8ee8aa0850d3ae914767c2e51ef62acdc36046281a337c9d75 \
+            "$mise_root/mise.tar.gz" | sha256sum --check --strict
+          tar -xzf "$mise_root/mise.tar.gz" -C "$mise_root" mise/bin/mise
+          cargo test --locked --jobs 1 --manifest-path docs/layer-mathesis/native/Cargo.toml \
+            --test harness_assets real_engineering_first_use_reports_inner_layout_success \
+            -- --exact --ignored --nocapture \
+            2>&1 | tee "$MATHESIS_TEST_HARNESS_EVIDENCE/native-engineering.log"
+          # The fixture writes this only after checking outer AND framed inner
+          # success and both stream lengths/bodies. Zero selected tests must fail.
+          test -s "$MATHESIS_TEST_HARNESS_EVIDENCE/real-engineering-first-use/receipt.json"
+          jq -e '.status == "passed" and .research_ready == false and
+            (.frames | length == 2) and
+            all(.frames[]; .process_exit_code == 0 and .header.exit_code == 0)' \
+            "$MATHESIS_TEST_HARNESS_EVIDENCE/real-engineering-first-use/receipt.json"
+      - name: Preserve original non-credit engineering first-use evidence
+        if: always() && github.repository == 'mathesis-papers/paper-template'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: template-engineering-first-use-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mathesis-engineering-evidence/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+      - name: Clean disposable engineering acceptance files
+        if: always() && github.repository == 'mathesis-papers/paper-template'
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/mathesis-engineering-mise" "$RUNNER_TEMP/mathesis-engineering-evidence"
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
