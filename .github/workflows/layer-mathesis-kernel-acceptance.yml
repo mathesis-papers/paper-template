@@ -41,10 +41,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: the-omega-institute/mathesis
           ref: 55048672a6a06975ea8b588e2d4e93f374581cda
@@ -139,7 +139,7 @@ jobs:
           test -s "$RUNNER_TEMP/template-kernel-evidence/target-and-proof-tamper/tampered-paper-plan.status.json"
       - name: Preserve original non-credit acceptance inputs, outputs and receipts
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: template-kernel-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
           path: |

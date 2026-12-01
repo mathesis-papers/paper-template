@@ -18,8 +18,8 @@ jobs:
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/.cache/mathesis-native-target
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@1.91.1
@@ -37,7 +37,7 @@ jobs:
           bash docs/layer-mathesis/mathesis check --complete
           ./tbook check
           bash docs/layer-mathesis/mathesis zenodo --tag "$PAPER_RELEASE_TAG" --output build/zenodo
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: mathesis-zenodo-payload
           path: build/zenodo
