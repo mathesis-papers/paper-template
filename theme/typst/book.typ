@@ -11,7 +11,8 @@
 // and `horizontalrule`, which Pandoc's Typst writer emits for `---`.
 //
 // Colours come only from theme/generated/tokens.typ (tr-screen / tr-paper). Semantics:
-// green (ok) = Lean-verified only (LEAN ✓ badge, frame of formal results, ledger kicker),
+// green (ok) = Lean-verified (LEAN ✓ badge, frame of formal results, ledger kicker),
+// blue = LEAN ✓ badge and frame for documented axiom-free results,
 // red (warn) = open problems, dim = informal remarks and proofs, cyan = labels, links and
 // structure, magenta = decorative accents. Amber ("now") and violet ("argued") have no
 // role in a static book and are not used.
@@ -136,8 +137,9 @@
 
 // badge-url: where the badge links ("" for none; tools/filters/tr-env.lua passes it, so an
 // UNVERIFIED badge never links even when the footer links a declaration the lock resolves).
-#let tr-env(kind: "", status: "", label: "", number: "", ref: "", title: none, badge: "", badge-url: "", lean: (), id: "", body) = {
-  let c = status-colour(status)
+#let tr-env(kind: "", status: "", label: "", number: "", ref: "", title: none,
+  badge: "", badge-url: "", axiom-free: false, lean: (), id: "", body) = {
+  let c = if axiom-free { pal.axiom-free } else { status-colour(status) }
   let light = status == "informal"
   let head = {
     text(font: f-display, weight: "bold", fill: label-colour(status), size: 0.95em, tracking: 0.02em, ref)
@@ -360,6 +362,7 @@
   if meta.authors.len() > 0 { rows.push(kv-row(S.authors, meta.authors.join(if cjk { "、" } else { ", " }))) }
   if meta.license != "" { rows.push(kv-row(S.license, meta.license)) }
   if meta.isbn != "" { rows.push(kv-row(S.isbn, meta.isbn)) }
+  if meta.doi != "" { rows.push(kv-row(S.doi, link(meta.doi_url, text(font: f-mono, size: 8pt, fill: link-colour, breakable-name(meta.doi))))) }
   if meta.publisher != "" { rows.push(kv-row(S.publisher, meta.publisher)) }
   if tru.commit != "" {
     rows.push(kv-row(S.pinned_at, [#link(tru.url, text(font: f-mono, size: 8.5pt, fill: link-colour, tru.short)) #h(4pt) #text(font: f-mono, size: 8pt, fill: pal.dim, tru.repo)]))

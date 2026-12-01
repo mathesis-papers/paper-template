@@ -191,8 +191,9 @@ caller's real current-paper replay and publication gates.
 Run `mathesis tidy --dry-run` then `mathesis tidy --apply` for a legacy tree;
 archive destinations must be outside the repository. Paper-sync first condenses
 the statement comparison into `.mathesis/REVIEW.md`. Tidy preserves paper-record
-bytes and the selected book. Run `mathesis front` when integration metadata or
-publication routes change. `mathesis check --layout-only` isolates the layout
+bytes, the selected book and the two hidden upstream references. Run
+`mathesis front` when integration metadata or publication routes change.
+`mathesis check --layout-only` isolates the layout
 check from unresolved upstream evidence gates. Preparation logs, validation
 dumps, handoffs, one-off scripts and builds never enter commits.
 

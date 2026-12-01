@@ -58,7 +58,7 @@ fn clean_layout_and_projection() {
     assert_eq!(errors(t.path()), "");
 }
 #[test]
-fn rejects_unknown_roots_empty_dirs_and_extra_books() {
+fn layout_rejects_unknown_entries_and_publishes_only_the_selected_book() {
     let t = fixture();
     for name in ["random.txt", "unexpected"] {
         if name.contains('.') {
@@ -75,7 +75,27 @@ fn rejects_unknown_roots_empty_dirs_and_extra_books() {
     }
     put(t.path(), "books/another/book.toml", "");
     assert!(errors(t.path()).contains("extra books"));
+    fs::remove_dir_all(t.path().join("books/another")).unwrap();
+    let root = t.path();
+    let site = fs::read_to_string(root.join("site.toml")).unwrap();
+    for slug in ["example-monograph", "example-primer"] {
+        put(root, &format!("books/{slug}/book.toml"), "[book]\n");
+    }
+    assert!(errors(root).contains("must be hidden by [books].hide"));
+    let hidden = site.replace("hide=[]", "hide=['example-monograph','example-primer']");
+    put(root, "site.toml", &hidden);
+    assert_eq!(errors(root), "");
+    put(
+        root,
+        "site.toml",
+        site.replace("hide=[]", "hide=['example-*','adapter-fixture']"),
+    );
+    assert!(errors(root).contains("must cover only reference books"));
+    put(root, "site.toml", &hidden);
+    put(root, "books/example-other/book.toml", "[book]\n");
+    assert!(errors(root).contains("forbids extra books"));
 }
+
 #[test]
 fn skeleton_requires_each_content_entry() {
     let t = fixture();
@@ -324,6 +344,8 @@ fn paths_and_linked_parents_are_never_followed() {
     .unwrap();
     assert!(safe(t.path(), "books/adapter-fixture/assets/linked/private").is_err());
     assert!(errors(t.path()).contains("symlinks"));
+    symlink(external.path(), t.path().join("books/example-primer")).unwrap();
+    assert!(errors(t.path()).contains("reference book requires a directory"));
     for name in [
         "../private",
         "/private",
@@ -556,6 +578,12 @@ fn fill_imports_every_frozen_byte_and_refuses_partial_overwrite() {
     for name in ["tools", "docs", "template.d"] {
         copy_tree(&source.path().join(name), &root.join(name));
     }
+    put(root, "site.toml", "[books]\nhide=['example-*']\n");
+    for slug in ["example-monograph", "example-primer"] {
+        put(root, &format!("books/{slug}/book.toml"), "[book]\n");
+    }
+    assert_eq!(errors(root), "");
+    let references = snapshot(&root.join("books"));
     let paper = json(&source.path().join("paper.json")).unwrap();
     let title = paper["work"]["title"].as_str().unwrap();
     let run = || {
@@ -575,6 +603,17 @@ fn fill_imports_every_frozen_byte_and_refuses_partial_overwrite() {
     let source_before = snapshot(source.path());
     run().unwrap();
     assert_eq!(source_before, snapshot(source.path()));
+    for (name, bytes) in references {
+        assert_eq!(fs::read(root.join("books").join(name)).unwrap(), bytes);
+    }
+    let site = paper::config(&root.join("site.toml")).unwrap();
+    assert_eq!(site["books"]["order"], v!(["adapter-fixture"]));
+    assert_eq!(
+        site["books"]["hide"],
+        v!(["example-monograph", "example-primer"])
+    );
+    let (moves, protected) = layout::tidy(&layer(), root, false, None).unwrap();
+    assert!(moves.is_empty() && protected.is_empty());
     let manifest = json(&source.path().join(".mathesis/generated.json")).unwrap();
     for name in strings(&manifest["generated_paths"]).unwrap() {
         assert_eq!(

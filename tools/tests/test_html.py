@@ -362,6 +362,27 @@ class BookTomlTest(unittest.TestCase):
         self.assertTrue(out["print"]["enable"] and out["search"]["enable"])
         self.assertEqual(out["fold"], {"enable": True, "level": 1})
 
+    def test_fold_configuration(self):
+        for options, enable, level in (("level = 0", True, 0), ("enable = false", False, 1),
+                                       ("enable = true\nlevel = 255", True, 255)):
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as tmp:
+                root = write_book(Path(tmp))
+                with (root / "book.toml").open("a") as fh:
+                    fh.write(f"\n[html.fold]\n{options}\n")
+                book = config.load_book(root)
+                data = tomllib.loads(html.book_toml(self.site, book, book.primary, [], []))
+                self.assertEqual(data["output"]["html"]["fold"], {"enable": enable, "level": level})
+
+    def test_invalid_fold_configuration(self):
+        for key, value in (("html", "true"), ("html.fold", "0"), ("html.fold.enable", '"false"'),
+                           ("html.fold.level", "true"), ("html.fold.level", "-1"), ("html.fold.level", "256")):
+            with self.subTest(key=key, value=value), tempfile.TemporaryDirectory() as tmp:
+                root = write_book(Path(tmp))
+                path = root / "book.toml"
+                path.write_text(f"{key} = {value}\n" + path.read_text())
+                with self.assertRaisesRegex(config.ConfigError, re.escape(key)):
+                    config.load_book(root)
+
     def test_without_repository(self):
         site = dataclasses.replace(self.site, repo="", base_url="")
         out = tomllib.loads(html.book_toml(site, self.book, self.edition, [], []))["output"]["html"]
@@ -434,7 +455,7 @@ class ThemeTest(unittest.TestCase):
 @unittest.skipUnless(HAVE_KATEX, "node and the katex package are required")
 class StageTest(unittest.TestCase):
     def test_stage_edition(self):
-        site = config.load_site()
+        site = dataclasses.replace(config.load_site(), nyx_assistant=True)
         with tempfile.TemporaryDirectory() as tmp:
             book = config.load_book(write_book(Path(tmp)))
             ed = book.editions[0]
@@ -457,7 +478,11 @@ class StageTest(unittest.TestCase):
             self.assertNotIn(".ttf", katex_css)
             conf = tomllib.loads((stage.root / "book.toml").read_text(encoding="utf-8"))
             self.assertIn("tr/katex/katex.min.css", conf["output"]["html"]["additional-css"])
-            self.assertEqual(conf["output"]["html"]["additional-js"], ["tr/tr-editions.js", "tr/tr-book.js"])
+            self.assertIn("tr/nyx-reader.css", conf["output"]["html"]["additional-css"])
+            self.assertTrue((stage.root / "tr" / "nyx-reader.css").is_file())
+            self.assertEqual(conf["output"]["html"]["additional-js"],
+                             ["tr/tr-editions.js", "tr/tr-book.js", "tr/nyx-reader.js"])
+            self.assertTrue((stage.root / "tr" / "nyx-reader.js").is_file())
             data = json.loads((stage.root / "tr" / "tr-editions.js").read_text(encoding="utf-8")
                               .split("=", 1)[1].rstrip().rstrip(";"))
             self.assertEqual((data["current"], data["landing"], data["verified"]), ("zh", "../", 2))
@@ -667,7 +692,7 @@ class BuildExampleTest(unittest.TestCase):
             for page in self.pages(ed.lang):
                 if page.name == "print.html":
                     continue
-                for m in re.finditer(r'<section class="tr-env [^"]*tr-status-lean" id="([^"]+)"[^>]*>\s*'
+                for m in re.finditer(r'<section class="tr-env [^"]*tr-status-lean(?: tr-axiom-free)?" id="([^"]+)"[^>]*>\s*'
                                      r'<header class="tr-env-head">.*?<a class="tr-badge tr-badge-lean" href="([^"]+)"',
                                      self.main(page), re.S):
                     seen.add(m.group(1))
@@ -704,9 +729,35 @@ class BuildExampleTest(unittest.TestCase):
             others = [l["code"] for l in data["langs"] if l["code"] != lang]
             self.assertEqual(others, [o for o in ("zh", "en") if o != lang])
             for page in self.pages(lang):
+                # Standalone resources have language-specific names and no book language menu.
+                if not re.search(r'<script\b[^>]*src="[^"]*tr-editions[^"]*\.js"',
+                                 page.read_text(encoding="utf-8")):
+                    continue
                 rel = page.relative_to(self.out / lang)
                 for other in others:
                     self.assertTrue((self.out / other / rel).is_file(), f"{other}/{rel}")
+
+    def test_statistics_downloads_are_localized_standalone_resources(self):
+        from tbook import render, stats
+
+        for lang, title in (("zh", "声明索引"), ("en", "Declaration index")):
+            edition = next(ed for ed in self.book.editions if ed.lang == lang)
+            selected = [doc for doc in load_edition(edition).chapters
+                        if any(env.kind == "stats" and stats.options(env.attrs) ==
+                               ("declarations", "link", "all", "html") for env in doc.media)]
+            if not selected:
+                continue
+            rel = f"_book/statistics/declarations.{lang}.html"
+            artifact = self.out / lang / rel
+            text = artifact.read_text(encoding="utf-8")
+            self.assertIn(f'<html lang="{lang}">', text)
+            self.assertIn(f'<title>{title}</title>', text)
+            self.assertIn('<table>', text)
+            self.assertNotIn('tr-editions', text)
+            for doc in selected:
+                chapter = (self.out / lang / render.mdbook_chapter_path(doc.chapter.path)).with_suffix('.html')
+                href = os.path.relpath(artifact, chapter.parent)
+                self.assertIn(f'href="{href}"', chapter.read_text(encoding="utf-8"))
 
     def test_cjk_search_tokens(self):
         js = next((self.out / "zh").glob("searchindex*.js")).read_text(encoding="utf-8")

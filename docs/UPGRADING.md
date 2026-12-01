@@ -1,5 +1,8 @@
 # 模板升级 · Upgrading the template
 
+1.0.0 改为源文件入库；升级时取消跟踪派生图片并保留工作区副本，自有生成器与旧分支的迁移见 [源文件与派生产物](SOURCE-ONLY.md)。
+
+
 本书库基于 [trureturing-books-template](https://github.com/the-omega-institute/trureturing-books-template)。模板以语义化版本发布（tag `vX.Y.Z`），下游书库通过 `./tbook template update` 升级。
 
 ## 1. 托管与自有
@@ -9,6 +12,18 @@
 - **托管**（`[managed].paths`）：`tools/`、`theme/`、`templates/`、`skills/`、`docs/`、`.github/workflows/`、`.github/actions/`、`.claude/`、`CLAUDE.md`、`AGENTS.md`、`tbook`、`template.toml`、`template-manifest.json`、`requirements.txt`、`package.json`、`package-lock.json`、`.gitignore`、`.editorconfig`。升级时同步（新增、修改、删除）。
 - **例外**（`[managed].exclude`）：`skills/local-*`（书库自己的 skill）、`docs/project/`（书库自己的文档）。
 - **自有**：`books/`、`site.toml`、`trureturing.lock.json`、`i18n/`、`PROJECT.md`、`README.md`、`LICENSE`，以及任何不在托管路径下的文件。升级永不触碰。
+
+`CONTRIBUTING.md`、`.github/ISSUE_TEMPLATE/` 与 `.github/pull_request_template.md` 同样由模板托管；下游额外的 Issue 表单使用 `.github/ISSUE_TEMPLATE/local-*`。升级会安装 PR 命名检查；分支保护与历史 PR 迁移变量需在各仓库分别设置，见 [贡献规范](../CONTRIBUTING.md)。
+
+书库模板随托管清单分发 Chrono Harness 的安装脚本、mise 配方、规则、许可和 GitHub 工作流，来源为 [chrono-harness-template](https://github.com/chrono-harness/chrono-harness-template/releases)。新建或升级书库后，在根目录运行 `mise trust` 和 `mise run harness-setup`。安装会把当前仓库和默认分支写入 `.chrono-harness/template-answers.yml`，并在本地生成 `.chrono-harness/pr.json`。提交答案中的宿主身份，运行时生成的绑定、工具选版回执与提醒数据库只留在本地。以后升级若产生答案文件冲突，合入新组件选项并保留本书库的仓库名与分支，再运行 setup 核对绑定。[维护工具说明](../.chrono-harness/USAGE.md)
+
+书库模板每日检查 Chrono Harness 的 GitHub 正式发行。当前基准记录在 `.chrono-harness/upstream-version`。基准也可以是已采用的上游完整提交 SHA，此时定时任务等待包含它的正式发行。工作流把基准与目标之间的变更三方合入已集成的文件，随升级 PR 更新基准和清单。有冲突时，日志列出需要适配的文件。安装时 `mise run harness-setup` 为每个已选工具解析正式版，并用发行摘要校验下载。下游通过原有模板升级 PR 接收这些配置。
+
+Dependabot 每天检查 GitHub Actions、根目录的 npm 和 Python 包、影片的 Python 包及工具链容器镜像。Playwright 的 npm 包与容器镜像在同一个 PR 升级，镜像自测对照实际浏览器版本。模板仓库的更新 PR 同步生成托管文件清单，自动合并遵循分支上的必需检查。定时任务沿用模板同步的 `BOT_TOKEN`。要让机器人能够更新工作流并自动触发后续 CI，令牌需要本仓库 Contents、Pull requests 和 Workflows 读写权限。
+
+书库 CI 将上游组件安装 Action 固定到提交 SHA，Dependabot 每天检查这些引用并向本仓库提 PR。19 个组件提供 20 个命令，其中 test-git 也提供 test-git-profile。chrono-inputs 通过 mise 的正式版安装流程更新。
+
+直接从发行页下载的依赖也按日检查。各组独立开 PR，涵盖 mdBook、Tectonic、Verus 及其指定的 Rust 编译器、Harness 固定下载与摘要、字体、Kokoro 模型、Nyx SDK 和随书分发的 Three.js。模板内的 `stable-dependencies.yml` 也支持手动运行。Chakra Petch 使用 Google Fonts 主分支发布的字体文件。每日任务只跟踪该字体目录的提交，并在同一个 PR 中更新下载地址和四个字重的 SHA-256。Lean 证据依赖由 `trureturing-bump` 按冻结声明和分支归属单独验证。
 
 `template-manifest.json` 记录当前版本每个托管文件的 sha256 与权限位，用来判断“本地是否改过”。
 
@@ -40,12 +55,16 @@ git 历史指 `HEAD` 可达的全部提交，包括以合并提交（merge commi
 
 ```bash
 .venv/bin/pip install -r requirements.txt && npm ci
-./tbook doctor && ./tbook check && ./tbook build all
+./tbook test --list
+./tbook test
+# 另对受影响书籍运行 check --book <slug>，并构建受影响格式。
 ```
+
+若清单因模板、工具或共享运行时改动而覆盖大部分或全部浏览器套件，不要在本地串行执行；停止并交给 CI 的并行矩阵验证。完整本地测试只能在用户明确要求时运行。
 
 ## 3. 自动升级 PR
 
-`.github/workflows/template-sync.yml` 每周检查模板的新版本，执行升级并开 PR（分支 `template-update/<version>`）；有冲突时 PR 标题以 `[conflicts]` 开头，`.template-new` 文件一并提交供合并。没有更新的发布时（见第 2 节，不会倒退）什么也不改，不开 PR。在 PR 分支上删掉了不需要的新托管文件时，用合并提交合入，不要 squash（见第 2 节），否则下一次运行会重新安装它并再开 PR。模板仓库至少发布过一个版本（tag `vX.Y.Z`）后它才会工作。
+`.github/workflows/template-sync.yml` 每周检查模板的新版本，执行升级并开 PR（分支 `template-update/<version>`）；PR 标题使用 `chore(template): …`，有冲突时在摘要中标注 `[conflicts]`，`.template-new` 文件一并提交供合并。没有更新的发布时（见第 2 节，不会倒退）什么也不改，不开 PR。在 PR 分支上删掉了不需要的新托管文件时，用合并提交合入，不要 squash（见第 2 节），否则下一次运行会重新安装它并再开 PR。模板仓库至少发布过一个版本（tag `vX.Y.Z`）后它才会工作。
 
 令牌：
 

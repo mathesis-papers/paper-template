@@ -16,8 +16,8 @@
      TRV.esc(text)    HTML-escape a string for innerHTML
      TRV.keepCase(el) under capitals (text-transform: uppercase) keep Greek letters and one-letter variables as written;
                       runs by itself on the page and on what the page writes (see "capitals that keep their letters")
-     TRV.hudFit()     move the stage title (.hud-tl) below the scene buttons (.hud-tr) where they would overlap; runs by
-                      itself on resize, fonts, language and text changes
+     TRV.hudFit()     keep the title, scene buttons and legend clear; reserve their minimum height in a scrolling lab;
+                      runs on resize, fonts, language, text changes and after a kit painter draws
    Load it in <head>, after theme.css and before any page script (src="../assets/shell.js" from a viz page).
    It sets <html data-lang> immediately, so the paired .zh / .en fragments never flash both languages. */
 (function () {
@@ -39,14 +39,33 @@
      The choice is remembered under "tr-lang", shared with the library, the book landing pages, the films page and
      the slide decks, so a language picked anywhere on the site carries over ("trv-lang" is read for older choices). */
   const LANGS = ['zh', 'en'], KEY = 'tr-lang', OLD_KEYS = ['trv-lang'];
+  const standalone = !embed && !thumbMode && !shot;
+  function rememberLang(lang) {
+    if (standalone) {
+      try { localStorage.setItem(KEY, lang); } catch (e) { /* storage may be blocked */ }
+    }
+  }
+  function shareLang(lang) {
+    try {
+      const url = new URL(location.href);
+      if (url.searchParams.get('lang') === lang) return;
+      url.searchParams.set('lang', lang);
+      history.replaceState(history.state, '', url);
+    } catch (e) { /* ignore */ }
+  }
   function detectLang() {
-    const q = params.get('lang'); if (LANGS.includes(q)) return q;
+    const q = params.get('lang');
+    if (LANGS.includes(q)) {
+      rememberLang(q);
+      return q;
+    }
     try {
       for (const k of [KEY, ...OLD_KEYS]) { const s = localStorage.getItem(k); if (LANGS.includes(s)) return s; }
     } catch (e) { /* storage may be blocked */ }
     return /^zh/i.test(navigator.language || '') ? 'zh' : 'en';
   }
   let lang = detectLang();
+  if (standalone) shareLang(lang);
   root.dataset.lang = lang;
   const langListeners = [];
   /** Pick the string for the current language. */
@@ -64,11 +83,11 @@
     });
   }
   function setLang(next) {
-    if (!LANGS.includes(next) || next === lang) return;
+    if (!LANGS.includes(next)) return;
+    rememberLang(next);
+    shareLang(next);
+    if (next === lang) return;
     lang = next;
-    // inside the book the host page decides the language; do not overwrite the reader's own choice
-    if (!embed) { try { localStorage.setItem(KEY, next); } catch (e) { /* ignore */ } }
-    try { const u = new URL(location.href); if (u.searchParams.has('lang')) { u.searchParams.set('lang', next); history.replaceState(null, '', u); } } catch (e) { /* ignore */ }
     applyLang();
     // a toast in the old language disappears at once instead of fading out over the new interface
     document.querySelectorAll('.toast').forEach((t) => { t.style.transition = 'none'; t.style.opacity = '0'; void t.offsetWidth; t.style.transition = ''; });
@@ -247,10 +266,10 @@
   /* ---------- the stage HUD: title block and scene buttons do not overlap ----------
      .hud-tl (top left: title and one line of explanation) and .hud-tr (top right: scene buttons) share the top of a
      stage. Where a line of the title block would run under a button (a narrow screen, the book's narrow frame, many
-     buttons), the stage gets the class hud-stack and the theme moves the title block below the buttons
+     buttons), the stage gets the class hud-stack and the theme gives the buttons a full row, with the title below
      (--hud-tr-bottom: the bottom edge of the buttons in the stage). Where they do not meet, nothing moves, so a wide
      screen looks as before. Not in a cover or a still (?thumb=1, ?shot=1), where the buttons are not shown. */
-  const rectsMeet = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+  const rectsMeet = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   function hudFit() {
     hudQueued = false;
     if (thumbMode || shot) return;
@@ -264,10 +283,23 @@
         range.selectNodeContents(t);
         for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0) lines.push(r);
       }
-      if (!buttons.some((a) => lines.some((b) => rectsMeet(a, b)))) continue;
-      st.classList.add('hud-stack');
-      const base = (tl.offsetParent || st).getBoundingClientRect();
-      st.style.setProperty('--hud-tr-bottom', `${Math.ceil(tr.getBoundingClientRect().bottom - base.top)}px`);
+      if (buttons.some((a) => lines.some((b) => rectsMeet(a, b)))) {
+        st.classList.add('hud-stack');
+        const base = (tl.offsetParent || st).getBoundingClientRect();
+        st.style.setProperty('--hud-tr-bottom', `${Math.ceil(tr.getBoundingClientRect().bottom - base.top)}px`);
+      }
+      // A scrolling lab can grow on a short screen. A cited figure has a fixed frame: its tour note uses the full
+      // width instead, and the quality gate still reports a frame that cannot hold its complete contents.
+      const bl = st.querySelector('.hud-bl');
+      if (bl && !(embed && preset)) {
+        // A display:none block has a zero rectangle at the viewport origin, not at the stage. Only rendered
+        // rectangles contribute to this local band, so scrolling the stage cannot change its required height.
+        const top = st.getBoundingClientRect().top;
+        const band = Math.max(0, ...[tl, tr].map((el) => el.getBoundingClientRect())
+          .filter((r) => r.width > 0 && r.height > 0).map((r) => r.bottom - top));
+        const bottom = parseFloat(getComputedStyle(bl).bottom) || 0;
+        st.style.setProperty('--hud-min-height', `${Math.ceil(band + bl.getBoundingClientRect().height + bottom + 8)}px`);
+      }
     }
   }
   let hudQueued = false;
@@ -282,14 +314,14 @@
         for (const r of records) {
           if (r.type === 'characterData') keepCase(r.target); else r.addedNodes.forEach(keepCase);
           const el = r.target.nodeType === 1 ? r.target : r.target.parentElement;
-          if (!hud && el && el.closest && el.closest('.hud-tl, .hud-tr')) hud = true;
+          if (!hud && el && el.closest && el.closest('.hud-tl, .hud-tr, .hud-bl')) hud = true;
         }
         if (hud) hudLater();
       }).observe(document.body, { childList: true, characterData: true, subtree: true });
     }
     if (window.ResizeObserver) {
       const ro = new ResizeObserver(hudLater);
-      document.querySelectorAll('.hud-tr, .hud-tl').forEach((el) => { ro.observe(el); if (el.parentElement) ro.observe(el.parentElement); });
+      document.querySelectorAll('.hud-tr, .hud-tl, .hud-bl').forEach((el) => { ro.observe(el); if (el.parentElement) ro.observe(el.parentElement); });
     } else window.addEventListener('resize', hudLater);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(hudLater);
     langListeners.push(hudLater);

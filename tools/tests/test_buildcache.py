@@ -29,7 +29,8 @@ REAL_ROOT = paths.ROOT
 MDBOOK = os.environ.get("MDBOOK") or shutil.which("mdbook")
 NODE = shutil.which("node")
 CACHE_ENV = ("TBOOK_CACHE", "TBOOK_CACHE_REMOTE", "GITHUB_TOKEN", "GH_TOKEN", "GITHUB_API_URL", "TBOOK_ROOT",
-             "TBOOK_REPO", "TBOOK_BASE_URL", "GITHUB_REPOSITORY", "SOURCE_DATE_EPOCH", "GITHUB_EVENT_NAME")
+             "TBOOK_REPO", "TBOOK_BASE_URL", "GITHUB_REPOSITORY", "SOURCE_DATE_EPOCH", "GITHUB_EVENT_NAME",
+             "TBOOK_CI_RELEASE_INDEX")
 
 
 def write(path: Path, data: str | bytes) -> Path:
@@ -78,6 +79,8 @@ class Scratch:
         self.stack.enter_context(mock.patch.dict(os.environ))
         for key in CACHE_ENV:
             os.environ.pop(key, None)
+        config.load_site.cache_clear()
+        self.stack.callback(config.load_site.cache_clear)
         buildcache._clear_memos()
         self.stack.callback(buildcache._clear_memos)
         return self
@@ -258,16 +261,120 @@ class KeyTests(unittest.TestCase):
         self.assertEqual(len({checked, no_java, no_package, off}), 4)
         self.assertEqual(off, "off")
 
-    def test_book_units_do_not_depend_on_the_film_pipeline(self):
-        with Scratch() as s:
-            write(s.root / "theme" / "mdbook" / "book.css", "a")
-            write(s.root / "theme" / "film" / "render.js", "1")
-            site = SimpleNamespace(repo="o/r", base_url="https://o.github.io/r/")
-            k1 = buildcache.site_inputs(site).key()
-            write(s.root / "theme" / "film" / "render.js", "2")
-            self.assertEqual(buildcache.site_inputs(site).key(), k1)
-            write(s.root / "theme" / "mdbook" / "book.css", "b")
-            self.assertNotEqual(buildcache.site_inputs(site).key(), k1)
+    def test_publication_units_hash_the_theme_files_they_consume(self):
+        from tbook import pandoc
+
+        changes = {
+            "theme/site/site.css": set(),
+            "theme/site/site.js": set(),
+            "theme/mdbook/tr-book.css": {"html"},
+            "theme/epub/book.css": {"epub"},
+            "theme/typst/book.typ": {"pandoc", "pdf"},
+            "theme/typst/pandoc-template.typst": {"pandoc", "typst", "pdf"},
+            "theme/typst/cover.typ": {"pandoc", "pdf", "epub"},
+            "theme/typst/fonts/nested/a.otf": {"pdf", "epub"},
+            "theme/typst/nested/unused.typ": set(),
+            "theme/generated/tokens.typ": {"pandoc", "pdf", "epub"},
+            "theme/generated/tokens.css": {"html", "pandoc", "typst", "pdf", "epub", "slides"},
+            "theme/generated/tokens.mjs": set(),
+            "tools/filters/tr-book.lua": {"typst", "pdf", "epub"},
+            "theme/slides/styles/deck.css": {"slides"},
+            "theme/film/render.js": set(),
+            "theme/custom/layout.css": {"html", "pandoc", "typst", "pdf", "epub"},
+        }
+        with Scratch(git_repo=True) as s, ExitStack() as mocks:
+            for name, value in (("TOKENS", "theme/tokens.json"), ("GENERATED", "theme/generated"),
+                                ("I18N_THEME", "theme/i18n")):
+                mocks.enter_context(mock.patch.object(paths, name, s.root / value))
+            for name in ("node_version", "tool_version", "_pandoc_version", "package_version", "_epubcheck_mode"):
+                mocks.enter_context(mock.patch.object(buildcache, name, return_value="test"))
+            mocks.enter_context(mock.patch.object(pandoc, "THEME_FONTS", s.root / "theme/typst/fonts"))
+            mocks.enter_context(mock.patch.object(pandoc, "_families", return_value=[]))
+            for name in changes:
+                write(s.root / name, "before")
+            book_dir = s.root / "books/demo"
+            book_toml = write(book_dir / "book.toml", '[book]\ntitle="Demo"\neditions=["en"]\n')
+            write(book_dir / "en/SUMMARY.md", "# Summary\n\n- [Chapter](chapter.md)\n")
+            chapter = write(book_dir / "en/chapter.md", "# Chapter\n")
+            write(book_dir / "slides/intro/slides.md", "# Slides\n")
+            test_path = write(book_dir / "viz/tests/demo.test.mjs", "before")
+            write(s.root / "site.toml", '[site]\nrepo="owner/books"\n')
+            site = config.load_site()
+            out = s.root / "build/out"
+
+            fixture = book_dir / "viz/tests/data.txt"
+            write(fixture, "data")
+
+            def keys():
+                book = config.load_book("demo")
+                units = [
+                    buildcache.html_unit(site, book, "en", out),
+                    buildcache.pandoc_unit(site, book, "en", out),
+                    buildcache.typst_unit(site, book, "en", out),
+                    buildcache.pdf_unit(site, book, "en", "screen", out),
+                    buildcache.epub_unit(site, book, "en", out),
+                    buildcache.slides_unit(site, book, out),
+                ]
+                return {unit.target: unit.key for unit in units}
+
+            def assert_change(path, expected):
+                before = keys()
+                path.write_text(path.read_text() + " changed")
+                after = keys()
+                self.assertEqual({target for target in before if before[target] != after[target]}, expected)
+
+            for name, expected in changes.items():
+                with self.subTest(path=name):
+                    assert_change(s.root / name, expected)
+            assert_change(test_path, set())
+            assert_change(fixture, set(keys()))
+            write(book_dir / "slides/intro/slides.md", "# Slides\n\n[Fixture](../../viz/tests/demo.test.mjs)\n")
+            assert_change(test_path, {"slides"})
+            write(chapter, "# Chapter\n\n[Fixture](../viz/tests/demo.test.mjs)\n")
+            assert_change(test_path, set(keys()))
+            write(chapter, "# Chapter\n")
+            write(book_dir / "slides/intro/slides.md", "# Slides\n")
+            write(chapter, "# Chapter\n\n[Fixture](../viz/%74ests/demo.test.mjs)\n")
+            assert_change(test_path, set(keys()) - {"slides"})
+            write(chapter, "# Chapter\n")
+            write(book_toml, book_toml.read_text() + '\n[derived]\ncommand=["python3", "generate.py"]\n')
+            assert_change(test_path, set(keys()))
+
+    def test_export_keys_follow_the_manuscript_and_lock_passed_to_renderers(self):
+        from tbook import lean, model
+
+        with Scratch(git_repo=True) as s:
+            book_dir = s.root / "books/demo"
+            write(book_dir / "book.toml", '[book]\ntitle="Demo"\neditions=["en"]\n')
+            write(book_dir / "en/SUMMARY.md", "# Summary\n\n- [Chapter](chapter.md)\n")
+            chapter = write(book_dir / "en/chapter.md", "# Chapter\n\nFirst draft.\n")
+            write(s.root / "site.toml", '[site]\nrepo="owner/books"\n')
+            site = config.load_site()
+            book = config.load_book("demo")
+            out = s.root / "build/out"
+            old_model = model.load_edition(book.edition("en"))
+            old_lock = lean.Lock(repo="owner/lean", branch="dev", commit="1" * 40)
+            new_lock = lean.Lock(repo="owner/lean", branch="dev", commit="2" * 40)
+            write(chapter, "# Chapter\n\nSecond draft.\n")
+            write(paths.LOCK_FILE, new_lock.document())
+            new_model = model.load_edition(book.edition("en"))
+
+            def keys(**snapshot):
+                return {
+                    "html": buildcache.html_unit(site, book, "en", out, **snapshot).key,
+                    "pdf": buildcache.pdf_unit(site, book, "en", "screen", out, **snapshot).key,
+                    "epub": buildcache.epub_unit(site, book, "en", out, **snapshot).key,
+                }
+
+            current = keys()
+            self.assertEqual(keys(model=new_model, lock=new_lock), current)
+            for label, stale in (
+                ("manuscript", keys(model=old_model, lock=new_lock)),
+                ("lock", keys(model=new_model, lock=old_lock)),
+            ):
+                for target in current:
+                    with self.subTest(stale=label, target=target):
+                        self.assertNotEqual(stale[target], current[target])
 
 
 # --------------------------------------------------------------------------- the local store
@@ -387,6 +494,23 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(result, "built")
             self.assertIn("other output paths", out)
 
+    def test_relocatable_intermediates_restore_to_the_requested_stage(self):
+        with Scratch() as s:
+            write(s.root / "src" / "a.md", "a")
+            unit = s.unit(target="pandoc")
+            unit.relocatable = True
+            quiet(buildcache.run, unit, Builder(unit))
+            moved = s.unit(target="pandoc", outputs=("build/moved/source", "build/moved/main.typ"))
+            moved.relocatable = True
+            builder = Builder(moved)
+            result, _ = quiet(buildcache.run, moved, builder)
+            self.assertEqual((result, builder.calls), ("cached", 0))
+            self.assertEqual(tree(moved.outputs[0]), tree(unit.outputs[0]))
+            self.assertEqual(moved.outputs[1].read_bytes(), unit.outputs[1].read_bytes())
+            wrong = s.unit(target="pandoc", outputs=("build/wrong",))
+            wrong.relocatable = True
+            self.assertFalse(buildcache.restore_local(wrong), "relocation never changes the output count")
+
     def test_keeps_the_newest_entries(self):
         with Scratch() as s:
             keys = []
@@ -431,6 +555,29 @@ class StoreTests(unittest.TestCase):
             self.assertTrue(fresh_tmp.exists(), "a temporary directory of a running build stays")
             self.assertFalse((buildcache.store_root() / "html" / "other").exists(), "empty directories go")
             self.assertEqual(tree(current.entry_dir() / "files" / "0"), tree(current.outputs[0]))
+
+    def test_export_requires_final_outputs_but_allows_absent_intermediates(self):
+        from tbook import cli, theme
+
+        with Scratch() as s:
+            write(s.root / "src" / "a.md", "a")
+            final = s.unit()
+            optional = s.unit("demo/zh/source", target="pandoc")
+            optional.required = False
+            quiet(buildcache.run, final, Builder(final))
+            self.assertEqual(quiet(buildcache.run, final, Builder(final))[0], "cached")
+            args = SimpleNamespace(cache_cmd="export", dir=str(s.root / "export"), book=None)
+            with mock.patch.object(cli, "_books", return_value=[]), \
+                    mock.patch.object(config, "load_site", return_value=SimpleNamespace(repo="")), \
+                    mock.patch.object(theme, "write"), \
+                    mock.patch.object(buildcache, "units", return_value=[final, optional]):
+                code, out = quiet(cli.cmd_cache, args)
+                self.assertEqual(code, 0, out)
+                self.assertNotIn("build it first", out)
+                optional.required = True
+                code, out = quiet(cli.cmd_cache, args)
+                self.assertEqual(code, 1, out)
+                self.assertIn("pandoc demo/zh/source is not in the store", out)
 
     def test_actions_key(self):
         with Scratch() as s:
@@ -683,6 +830,22 @@ class RemoteTests(unittest.TestCase):
     def forget_outputs_only(self):
         shutil.rmtree(self.s.root / "build")
 
+    def test_ci_shards_share_release_discovery_and_fall_back_on_a_corrupt_index(self):
+        self.gh.release("o/r", [("v1", False, self.assets)])
+        shared = self.s.root / "release-index.json"
+        buildcache.write_ci_release_index(shared, "o/r")
+        self.assertEqual(len(self.gh.requests), 2, self.gh.requests)
+        os.environ["TBOOK_CI_RELEASE_INDEX"] = str(shared)
+        for unit in self.units:
+            self.forget()
+            requests_before = len(self.gh.requests)
+            self.assertEqual(quiet(buildcache.run, unit, Builder(unit), repo="o/r")[0], "release")
+            self.assertEqual(len(self.gh.requests), requests_before + 1, self.gh.requests)
+        self.forget()
+        shared.write_text("{}", encoding="utf-8")
+        self.assertEqual(self.build_all(repo="o/r")[0], ["release", "release"])
+        self.assertEqual(sum("per_page" in p for _, p, _ in self.gh.requests), 2)
+
     def test_restore_without_a_token_uses_the_public_url(self):
         self.gh.release("o/r", [("v1", False, self.assets)])
         results, _, out = self.build_all(repo="o/r")
@@ -796,6 +959,18 @@ class RemoteTests(unittest.TestCase):
         self.assertEqual(out.count("cannot list the releases of o/r (HTTP 403: API rate limit reached; "
                                    "set GITHUB_TOKEN)"), 1, out)
         self.assertEqual(len(out.strip().splitlines()), 1, "one line, once per process")
+
+    def test_shared_pages_catalog_avoids_a_release_list_request(self):
+        path = "/repos/o/r/releases?per_page=100"
+        self.gh.release("o/r", [("v1", False, self.assets)])
+        listing = json.loads(self.gh.routes.pop("api" + path)[2])
+        with (tempfile.TemporaryDirectory() as directory,
+              mock.patch.dict(os.environ, {"TBOOK_RELEASE_CACHE": directory})):
+            releases = buildcache.releases
+            releases._save_snapshot(releases._catalog_path("o/r"), [listing], fetched_at=time.time())
+            results, _, _ = self.build_all(repo="o/r")
+        self.assertEqual(results, ["release", "release"])
+        self.assertFalse(any(request[1] == path for request in self.gh.requests))
 
     def test_missing_asset_and_broken_manifest(self):
         zh = next(e for e in self.manifest["entries"] if e["unit"] == "demo/zh")
@@ -1051,9 +1226,12 @@ class BuildIntegrationTests(unittest.TestCase):
                     **{f"dist/{k}": v for k, v in tree(root / "build" / "dist").items()}}
 
         first, t_first = build()
-        self.assertNotIn("up to date", first)
+        self.assertNotRegex(first, r"cache: (?:html|pdf|epub) \S+ is up to date",
+                            "a cold build may already reuse staging between its PDF variants")
         built = outputs()
-        units = 10  # zh and en: HTML, screen/print/academic PDF, EPUB
+        captures = sum(v.get("status") == "live" for registry in root.glob("books/*/viz/visualizations.json")
+                       for v in json.loads(registry.read_text())["visualizations"])
+        units = 10 + captures  # zh/en exports, plus each independently cached visualization capture
         self.assertEqual(len([k for k in built if k.startswith("dist/") and k.count("/") == 2]), 8, built.keys())
 
         for lang in ("zh", "en"):
@@ -1074,7 +1252,11 @@ class BuildIntegrationTests(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 1, "the slides were not built: " + r.stdout + r.stderr)
         assets = {p.name: p.read_bytes() for p in exported.iterdir()}
-        self.assertEqual(len(json.loads(assets["build-cache.json"])["entries"]), units)
+        entries = json.loads(assets["build-cache.json"])["entries"]
+        final = [e for e in entries if e["target"] in ("html", "pdf", "epub", "viz-stills")]
+        self.assertEqual(len(final), units)
+        self.assertEqual(sum(e["target"] == "pandoc" for e in entries), 2)
+        self.assertEqual(sum(e["target"] == "typst" for e in entries), 2)
 
         gh = FakeGitHub()
         self.addCleanup(gh.close)

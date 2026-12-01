@@ -16,18 +16,139 @@ books/<slug>/
   viz/ films/ slides/  可选媒体
 ```
 
+### 章节命名与长章拆分
+
+每个章节页面使用一个一级标题，其文字与本语言 `SUMMARY.md` 中的链接标题一致（不含 `{#id}` 属性）；页内小节依次使用二、三、四级标题，不跳级。中英文的标题层级与顺序相同。整本书先约定是否手写编号、编号前缀和分隔符，再贯穿各章使用；模板不替作者选择语言或补编号。需要编号时，目录与一级标题都写完整显示名称，例如“第一章 标题 / Chapter 1 Title”、子章节“1.1 标题”，页内再从“1.1.1 标题”继续。无编号的写法同样有效，但不要在同一层混用。修改已经发布的标题前，为其补上原来的 `{#片段}`，保护现有链接。`./tbook check` 对目录与章标题不一致、缺少或重复一级标题、跳级以及各语言层级不同给出警告。
+
+`SUMMARY.md` 是阅读顺序、父子关系和显示编号的唯一依据；文件名里的数字是稳定的编辑标识，发布后不要随意重排改名。推荐把同一语言的章节平放在版本目录，拆分时共享图片的相对地址无需变化。
+
+| 单元 | 文件名示例 |
+| --- | --- |
+| 书籍入口／目录 | `README.md` / `SUMMARY.md`（保留大小写） |
+| 主章 | `ch02-projections.md` |
+| 子章节 | `ch02-s01-inner-products.md` |
+| 更深一级 | `ch02-s01-s01-examples.md` |
+| 终章／附录 | `coda.md` / `appendix-a.md` |
+
+数字至少两位；主题用简短、明确的英文 kebab-case，各语言使用同一文件名。命令拒绝空段、连续连字符、末尾连字符与路径分隔符；现有 kebab-case 名称仍可使用，不强制批量改名。目录层级用每级两个空格表示，和文件夹深度无关：
+
+```markdown
+- [第二章 投影](ch02-projections.md)
+  - [内积](ch02-s01-inner-products.md)
+    - [手算例子](ch02-s01-s01-examples.md)
+- [第三章 旋转](ch03-rotations.md)
+```
+
+大章按独立论题拆分，不在证明、环境、公式、列表或代码块中间截断：
+
+1. 主章文件保留章首标题、题记、导言与总览图，在导言后列出子章节链接，保留原章入口。
+2. 用 `./tbook new-chapter <slug> <子章节文件名（不带 .md）> --parent <父章节> --title zh=… --title en=…` 同时创建各语言子章节；命令支持继续创建孙级章节。
+3. 先从权威语言移动完整小节，再同步其他语言。原二级节标题改为子文件一级标题，其下标题相应升一级；每页只有一个一级标题，PDF/EPUB 会按目录深度恢复整书标题层次。
+4. 保留所有环境 id、`lean` 引用和先后顺序、证明、公式、图注与媒体序列。主章与全部后代共享原主章的定理计数，例如 `2.1`、`2.2`，下一主章仍从 `3.1` 起。
+5. 更新指向已移动小节的 `原章.md#锚点` 和跨页 `#锚点` 链接；文献式链接定义与脚注定义必须随使用它的正文移动。`[@id]` 由构建自动指向新的章节文件。旧章文件地址仍在，但已移动内容的旧片段地址需要更新；对已公开的外链应另行维护跳转。
+6. 核对所有语言的目录层级和逐项对齐，运行 `./tbook check`、工具测试及 HTML/PDF/EPUB 构建，检查日志与适用的自动校验结果。普通导出页面仅在 [book-export](../skills/book-export/SKILL.md) 的视觉排查条件成立时查看，不默认遍历语言、主题和屏宽组合。依赖章节拓扑生成的数据或图件也须重新生成；可视化与静态图仍按各自 skill 看图。
+
+#### 单页行数上限
+
+在每本书的 `book.toml` 中设置正整数上限，例如：
+
+```toml
+[book]
+max_page_lines = 1000
+```
+
+上限适用于该书所有已配置语言版本目录内的 `.md` 文件，包括子目录、`README.md`、`SUMMARY.md` 和未列入目录的页面。按完整源码的 LF/CRLF 行计数，空行、注释、公式和代码行都计入；末尾没有换行符的一行仍计一行，恰好等于上限通过。幻灯片等位于语言版本目录之外的 Markdown 不受此项限制。省略该字段保持原有书籍兼容；新建书籍默认显式设置 1,000 行。
+
+`./tbook check --book <slug>` 检查该书全部页面；只审计行数可用 `./tbook check --page-lines-only --book <slug>`，不下载 Lean、不生成图件或安装导出工具。CI 在规划阶段对新增或修改的 Markdown 检查变更后的整份文件，超限就阻止后续任务：PR 比较实际合并树与第一父提交，主干推送比较事件的起止提交，删除文件跳过。修改 `book.toml` 时复查该书所有版本，修改 `site.toml` 时复查全部可见书籍；首次分支推送、全量或没有事件比较基准的运行检查全部可见页面。此检查不因缓存或既有覆盖证据而跳过，隐藏书籍沿用 `[books].hide` 规则。
+
+超限时按论证组织处理：后续阅读依赖的内容拆成完整论题的子页，独立的参考表、补充推导或技术细节可移入附录；不把单次新增的一两条零散结果拆成孤立微型子页（见下节）。双语同步移动完整环境、证明及相邻媒体，并更新链接；不靠删空行、拼成长行或临时调高上限规避。
+
+#### 主章数量上限
+
+专著全书结构定型后，可在 `book.toml` 中设置顶层编号主章上限：
+
+```toml
+[book]
+max_chapters = 39
+```
+
+`max_chapters` 为可选正整数（省略时不限），统计每个语言版本 `SUMMARY.md` 中带章号的顶层主章（`depth == 0` 且章号非空；前言、`[numbering.unnumbered]` 终章／附录与无编号后缀均不计入）。`./tbook check` 核对各语言版本是否超限；`./tbook new-chapter` 在不带 `--parent` 创建顶层主章时若已达上限会直接拒绝，提示按主题归入既有主章（`--parent`）或融合进既有小节。
+
+#### 主章嵌套深度上限
+
+为防止编号主章内因反复拆页滋生四五级技术深树、割裂主线阅读节奏，可在 `book.toml` 中设置编号主章的最大嵌套深度：
+
+```toml
+[book]
+max_chapter_depth = 2
+```
+
+`max_chapter_depth` 为可选非负整数（省略时不限）：`0` 表示仅允许顶层主章，`1` 允许主章下设一级子节（`X.Y`），`2` 允许至多二级子节（`X.Y.Z`）。该上限仅约束编号主章及其后代；前言、无编号后缀以及 `[numbering.unnumbered]` 声明的终章与专题附录树均不受此限，以便将繁复的证明树与参数族变体集中在附录展开。`./tbook check` 会在对应 `SUMMARY.md` 行号报出每个超深条目；`./tbook new-chapter` 在编号主章下尝试创建超深子页时同样会在写入任何文件前直接拒绝，提示将技术分支下沉至无编号附录。
+
+### 论证结构与禁止流水账
+
+书是按读者认知与论证逻辑展开的专著，不是研究日志、形式化进度流水或 PR 追加清册。每一章与每个子页都应围绕明确的中心问题推进——先交代为何提出这个问题、直觉图像与透明算例，再落到形式陈述与证明，最后说明它把全书论证往前推了哪一步。
+
+写作、修订与回写严禁以下流水账做法：
+
+- **按时间顺序往页末、章末或书末粘贴。** 每完成一次推导、形式化或 PR，就在页末顺手写“再证得……”，或直接往最后一章末尾乃至全书目录末尾追加新节、新章，而不回到它所属的主题章节与论证位置。
+- **连续堆砌孤立的定理—证明清单。** 接连排布多个定理、引理、推论或注记，缺少贯穿全节的主线问题、动机铺垫、几何或概念阐释以及承上启下的过渡。
+- **只追加不整合的补丁写法。** 新结论加强、推广或修正了前文命题时，仅在旧文后面另起一段打补丁，不回到原位整合重写、吸收已被涵盖的零散特例并统一记号。
+- **泄露研究与协作过程。** 在正文中写入“本轮推进”“上一批”“最新冻结”“补入”等工作流视角、实验流水或阶段性汇报腔调。
+- **为规避页长在正文主章内层层套娃。** 当某节因长证明链、穷举分类或参数族扰动触及 `max_page_lines` 时，不断在编号主章下继续切出第 4、5 级子页或空壳中转目录页，把一整棵本应归附录的技术推导树硬塞在主线叙述中间，导致正文节奏断裂。
+- **为单条零散结果切碎目录，或把收官章当作杂物筐。** 为了凑单页行数上限或图省事，临时新建只有寥寥几段的微型子页，或以“大一统／总结章什么都能装”为借口把分属算术、代数、算法、物理各专章的新课题统统塞进最后一章。
+
+### 正文流畅与超大技术节下沉附录
+
+主章正文负责把思想讲清、把直觉立住、把主线推进到底；专题附录负责承接完备但冗长的技术证明链、细密分类与参考账本。两者分工清晰，书才能同时做到学术严格与可读流畅。
+
+- **正文与附录的分工边界：**
+  - **留在正文**：本章中心问题与物理／概念动机、最透明的手算特例、推进主线的核心定理及其证明骨架、服务读者直觉的关键静态图与实验卡，以及承上启下的自然过渡段。
+  - **下沉附录**：多页连续技术引理链、穷举计数／分类／扰动参数族、形式化工程脚手架、细密资源账本，以及会压过本章主线叙述、滋生多篇平行证明子页或突破 `book.max_chapter_depth` 的超大技术节。
+- **不动既定章架，优先下沉附录而非轻拆新书。** 成熟专著若因技术论证累积而显得厚重，应保持既有主章编号与叙事骨架完整连贯，把过大的技术节按专题下沉至 `[numbering.unnumbered]` 附录，不轻易为消化技术细节而把一本思想完整的专著强行拆成多本新书或大面积重排已发布章号。
+- **下沉附录的连贯性与稳定性契约：**
+  1. **正文保持自洽流畅**：在原主章位置留下核心结论、直觉意义与指向专题附录的过渡段，不留突兀断层。
+  2. **媒体与实验室就近留位**：支撑主线理解的静态图、实验卡与完整实验室留在讨论它们的正文句旁，且相邻两块媒体之间保留正文过渡；仅专属于该技术分支的独立实验室或图件随分支整体移入附录。
+  3. **以 `[numbering.unnumbered]` 组织专题附录**：在 `book.toml` 的 `[numbering.unnumbered]` 注册专题附录（如 `"appendix-j.md" = "J"`），编写简明双语导言页交代所承接的主章位置与节内路线；附录子树不受 `max_chapter_depth` 限制，其定理环境自动获得独立前缀（如 `J.1`、`M.1`），不挤占主章计数。
+  4. **保留文件名、锚点与证据不变**：把既有子页从主章移入附录时，保留原文件名、环境 `#id`、`lean` 属性、书面证明字段与既有 `{#sec-...}` 锚点，避免外部链接与跨页引用失效；双语同步调整 `SUMMARY.md` 层级、一级／节内显示编号（如 `15.4.1 → K.1`）、同章顺移子节编号及受影响的交叉引用文字。
+
+### 新增章节与子节的归位原则
+
+未来向书中引入新内容时，必须先通览全书各部（Part）与各章（Chapter）职责版图，严格按以下四级优先级落位，**绝不默认往书末或最后一章末尾追加**：
+
+1. **优先级一：原位融合（不新建页面）。** 新结果若是对既有小节命题的深化、推广、等价刻画、反例补全或数值精化，直接回到该小节的自然段落融合改写，收束已被涵盖的旧表述并保持单页行数在 `max_page_lines` 以内。
+2. **优先级二：按学科主题归入对应主章的逻辑位置（新建子节）。** 若新内容构成体量充实、中心问题独立且直接推进主线的完整子论题，先判定其主题真正归属哪一章（例如算术谱结论归算术章、代数与形式化基础归代数基础章、观察者机制归观察者章），再用 `--parent` 配合 `--before` 或 `--after` 插在该章论证链条的自然节点（基础铺垫之后、全章收束或跨章桥梁段之前），同时遵守 `book.max_chapter_depth`（不在编号主章内向四五级深层套娃）：
+
+   ```bash
+   ./tbook new-chapter <slug> ch05-s03-spectral-duality \
+     --parent ch05-operators --before ch05-s04-synthesis \
+     --title zh="5.3 谱对偶" --title en="5.3 Spectral Duality"
+   ```
+
+   插入后必须同步更新双语章首导言与相邻小节的承上启下过渡段；若插入导致后续子节显示编号顺移，一并核对同章标题与交叉引用。
+3. **优先级三：大节与技术支线入专题附录、过程留上游。** 不直接推进章节主线或体量庞大、层级较深的技术证明链、穷举分类、参数族扰动、参考表与工程脚手架，一律按上节契约归入对应的 `[numbering.unnumbered]` 专题附录（如已设对应专题附录则直接归入其逻辑位置）；尚处探索铺路阶段的中间结论留在上游仓库与认领 Issue，不强行入书。
+4. **优先级四：审慎增设顶层主章（受 `max_chapters` 与收官结构约束）。** 仅当出现既有任何主章都无法容纳的全新一级学科板块、且未触及 `book.max_chapters` 上限时，才可增设顶层主章，并须通过 `--before` 或 `--after` 将其放入全书部／卷架构的逻辑位置（通常位于收官总纲章与无编号终章 `coda` 之前，严禁排在收官章之后充当时间线尾巴）。若专著已达 `max_chapters` 上限或章节版图已定型，必须通过既有章节内部融合、超大技术节下沉专题附录或跨章主题重整吸纳新内容，不得突破章数上限，也不轻率另拆新书。
+
+`./tbook new-chapter` 在不带 `--parent` 且未指定 `--before`／`--after` 时，会自动插在书末无编号附录与尾部 `[numbering.unnumbered]` 终章／圣殿／附录条目之前，防止新主章误落到终章或附录之后；但成熟书稿增补章节时应始终显式指定 `--parent` 及 `--before`／`--after`。
+
 ### `book.toml`
 
 | 字段 | 说明 |
 | --- | --- |
 | `book.version` | 语义化版本，进入下载文件名与 Release |
 | `book.editions` | 语言版本，第一个为权威版本，默认 `["zh", "en"]` |
+| `book.max_page_lines` | 单个语言版本 Markdown 页面的最大源码行数，正整数；省略时不限，边界与 CI 范围见上节 |
+| `book.max_chapters` | 单个语言版本 `SUMMARY.md` 中顶层编号主章的最大数量，正整数；省略时不限，前言与 `[numbering.unnumbered]` 条目不计入 |
+| `book.max_chapter_depth` | 编号主章子树在 `SUMMARY.md` 中的最大嵌套深度，非负整数（`0` 仅顶层主章，`1` 允许 `X.Y`，`2` 允许至多 `X.Y.Z`）；省略时不限，前言、无编号后缀与 `[numbering.unnumbered]` 终章／附录树豁免 |
 | `book.title` / `subtitle` / `description` | 每种语言一行：`zh = "…"`、`en = "…"` |
-| `book.authors`、`license`、`isbn`（按语言）、`date` | 进入版权页与 EPUB 元数据 |
+| `book.authors`、`license`、`isbn`（按语言）、`doi`、`date` | 进入版权页与 EPUB 元数据；`doi` 是出版 DOI，通常填写 Zenodo 概念 DOI。省略时会从根目录 `.zenodo.json`、`CITATION.cff` 或 README 中明确的 Zenodo DOI 链接自动读取 |
 | `book.code` | 封面与站点卡片上的代号，形如 `GOLDEN//OBSERVE` |
+| `numbering.unnumbered` | 不参与章节计数的主章路径与独立定理前缀，适用于终章等整棵章节树，见下文 |
 | `outputs.html` / `pdf` / `epub` | 输出开关；`pdf = ["screen", "print"]`；可选加 `"academic"` 导出学术预印本版，省略配置或 `true` 仍只导出原两版 |
+| `html.fold.enable` | HTML 侧栏目录是否可折叠，默认 `true`。设置为 `false` 时展开全部子页 |
+| `html.fold.level` | HTML 侧栏默认展开几层，取 0 至 255 的整数，默认 `1`。设为 `0` 时只列各部标题与顶层条目。所有语言版本共用此设置，进入子页时自动展开当前路径 |
 | `pdf.academic_paper` | 学术预印本开本，默认 `a4`；仅影响 `academic`，排印规范见 [PDF-TYPOGRAPHY.md](PDF-TYPOGRAPHY.md) |
-| `pdf.academic_tags` | 预印本的可选 PDF 结构标签，默认 `false` 以控制文件体积；`true` 时保留结构标签，仍须核对投稿大小 |
+| `pdf.academic_tags` | 预印本的可选 PDF 结构标签，默认 `false` 以控制文件体积；`true` 时保留结构标签 |
 | `pdf.paper` | Typst 纸张名（`a4`、`a5`、`us-letter`、`iso-b5`…） |
 | `epub.embed_fonts` | 是否嵌入标题与等宽字体 |
 
@@ -52,6 +173,19 @@ books/<slug>/
 ```
 
 书末的“形式化验证账本”由构建自动追加，不要写进 SUMMARY。章节标题按行内 Markdown 读，转义与数学的显示规则见 §2（`[C\*-代数](ch03.md)` 显示为 C*-代数）。
+
+### 终章不参与编号
+
+需要保留终章的目录层级、同时让它和全部子页面退出章节计数时，在 `book.toml` 中配置：
+
+```toml
+[numbering.unnumbered]
+"coda.md" = "Coda"
+```
+
+键是相对每个语言版本目录的主章路径，必须在各版 `SUMMARY.md` 的列表中恰好出现一次，且位于顶层；子页面自动继承。目录仍使用 `- [终章 …](coda.md)` 和缩进子列表。终章不占章号，之后的普通主章继续连续编号；原有前言的 `0.n` 与书末独立附录的 `A.n` 规则不变。值是独立的定理环境前缀，须以 ASCII 字母开头，只含字母、数字、下划线或连字符，且不与其他主章前缀重复；上例中终章及其子页共享 `Coda.1`、`Coda.2` 等计数。
+
+HTML（包括启用 `[html] section-labels = true` 时的目录）、PDF 与 EPUB 使用同一模型。此配置不改写作者手写的标题编号：请同步移除各版 `SUMMARY.md`、正文标题与入口链接文字中的 `40.x` 等旧章号，并保留已发布的片段 id。不配置时沿用现有编号。
 
 ## 2. 环境
 
@@ -80,7 +214,7 @@ $$
 
 ### 源文有书面证明，尚无匹配的 Lean 声明
 
-书面证明与开放问题是两种状态。必须先搜索冻结库；已有陈述匹配的 Lean 验证时引用 Lean。只有尚无匹配验证、源文已有证明且有 DOI 来源时，才可使用书面证明状态。以下为语法示意，DOI、定位和 issue 必须替换为真实来源：
+书面证明与开放问题是两种状态。必须先搜索冻结库；已有陈述匹配的 Lean 验证时引用 Lean。只有尚无匹配验证且源文已有证明时，才可使用书面证明状态；有 DOI 时填写 DOI，没有 DOI 的新论文填写源论文仓库地址。以下为语法示意，来源、定位和 issue 必须替换为真实信息：
 
 ```markdown
 ::: {.theorem #thm-written status="written-proof" proof="pf-written" doi="<裸 DOI>" source="Theorem 2.1" request="https://github.com/the-omega-institute/trureturing-requests/issues/<编号>" title="源文结果"}
@@ -94,11 +228,11 @@ $$
 
 `status="written-proof"` 只用于 `theorem/lemma/proposition/corollary`，不能同时有
 `lean`（空值也不行）。`proof="id"` 必须指向同一语言版本里非空的 `proof` 块，
-可跨章节。`doi` 必须是一个裸 DOI（`10.<注册者>/<后缀>`，不填 URL），`source` 是源文定理编号或章节页码，`request` 是共享请求仓库的 issue URL。各语言的状态、proof id、DOI、原文定位和 issue 必须相同，且每版都要有论证；注释或代码围栏
+可跨章节。`doi` 与 `repository` 至少填一个；`doi` 必须是一个裸 DOI（`10.<注册者>/<后缀>`，不填 URL），没有 DOI 时用 `repository="https://…"` 指向源论文仓库。`source` 是源文定理编号或章节页码，`request` 是共享请求仓库的 issue URL。各语言的状态、proof id、DOI/仓库、原文定位和 issue 必须相同，且每版都要有论证；注释或代码围栏
 不算书面证明内容。工具只检查结构，证明是否正确、完整、忠实于来源由作者与评审负责。
 
 所有输出显示紫色 **书面证明 / WRITTEN PROOF**，徽章不带链接，不计入 `LEAN ✓ n`；
-账本单列，并链接书内证明、DOI 和形式化请求。Slidev 必须用 `<TheoremCard status="written-proof" cite="thm-written" doi="…" source="…" request="…" …>`，来源字段与书中一致，不得给 `gid`；不能用独立 LeanBadge 代替有关联证明的定理卡。Beamer 的 `bookresult` 自动继承书中的状态和来源。开放问题仍用 conjecture/problem。
+账本单列，并链接书内证明、DOI 或源论文仓库和形式化请求。Slidev 必须用 `<TheoremCard status="written-proof" cite="thm-written" doi="…" source="…" request="…" …>`；没有 DOI 时省略 `doi` 并填写 `repository="https://…"`，来源字段与书中一致，不得给 `gid`；不能用独立 LeanBadge 代替有关联证明的定理卡。Beamer 的 `bookresult` 自动继承书中的状态和来源。开放问题仍用 conjecture/problem。
 
 先搜索并复用已有形式化请求；没有匹配项才新建。在 issue 正文或评论登记本书引用，标题、登记标记和去重规则见 [形式化请求规范](FORMALIZATION-REQUESTS.md)。`./tbook check` 核对 issue 存在、标题和登记；`--offline` 对未联网核验给出警告。DOI 是否真实、是否支持这条陈述，以及是否已有匹配 Lean 验证，须由作者与评审核对；语法校验不能替代这一步。
 未经证实却遗漏状态的形式结论仍报错并显示 UNVERIFIED。
@@ -127,6 +261,25 @@ $$
 - `\|` 是范数竖线，表格单元格里也一样；绝对值写 `|x|`。
 
 ## 4. 引用与链接
+
+### 按引用对象选写法
+
+| 读者要查什么 | 正文写法 |
+| --- | --- |
+| 书内编号条目 | 写 `[@thm-deficit-three-valued]`。构建按本语言生成种类、编号和跳转。需要提醒读者内容时，把定理名称放在引用旁。 |
+| 章、节或图 | 章节用相对路径，指向具体一节时加该节的稳定片段。静态图用 `.figure`，实验卡用带 `preset` 的 `.viz`，影片与报告用 `.film`、`.slides`。在讨论图中细节的句子旁嵌入相应对象，写法见第 5 节。 |
+| 本书采用的冻结声明 | 定理环境用 `lean="<GID>"` 声明证据，正文直接讨论源码时用 `[声明名](lean:<GID>)`。两者由本次构建的锁解析。复述书中已给出的定理用书内条目 id。 |
+| 论文、专著或预印本 | 首次给出足以辨认作品的作者、题名和出版年或版本。在引用具体结论的句子旁给出定理、式、节或页码。期刊版优先链接 DOI，引用特定预印本的编号时链接实际核对的 arXiv 版本。专著的页码应对应所列版次。 |
+| 外部形式化工程、程序或数据 | 署名并链接支持该句的版本。引用代码用含完整提交 SHA 的文件链接和声明名，引用数据用发布版本或版本 DOI。若声称有独立重放，另引相应的核验记录并交代覆盖的命题。 |
+| 本书本身 | 引用整部作品可用出版概念 DOI。引用某版的页码、图或原句时给出该版的版本 DOI 或 Release、语言与定位。 |
+
+例如，文献出处可写作「J. Haah，*Product Decomposition of Periodic Functions in Quantum Signal Processing*（2019），Theorem 2，[10.22331/q-2019-10-07-190](https://doi.org/10.22331/q-2019-10-07-190)」。正文可将题名或原文定位作为链接文字。单列标识符时，DOI 显示为裸号并链接到 `https://doi.org/<DOI>`，arXiv 显示为 `arXiv:<编号或版本号>`。书面证明环境的 `doi` 属性填写裸号，`source` 填原文定位，`request` 链接形式化需求，完整证据要求见第 2 节。没有 DOI 的普通文献可链接出版社、作者存档或稳定的源文。
+
+引文紧跟所支持的断言。书目较长时可放在本章脚注，或在章末列出并从引用处链接。后文可用作者与短题名复引，保留此次用到的具体定位。翻译时保留同一作品、版本、声明和定位，只翻译叙述与链接说明。原作、镜像、核验回执各说明自己的用途。外部资料的证明状态写入正文，绿色徽章仅由本书冻结声明生成。
+
+外部定理作为论证输入时，首次使用注明证明者、所用结论和可复查的来源，后文直接写「由该定理」或陈述所得推论。例如，Levent Alpöge 在 Lean 中证明了经典 Riemann 猜想，故 $\zeta$ 的非平凡零点实部均为 $1/2$。保留结论的历史名称、书内定理环境的证据要求，以及推导所需的其他独立条件。相关变体和更强命题按各自的证据表述。见 [Lean 声明 `riemannHypothesis : RiemannHypothesis`](https://github.com/leanprover-community/riemann-hypothesis/blob/56213504fa5f5b758a85fd6d8aa19df1db58ce1b/src/Main.lean#L9)和 [Lean FRO 与 Mathlib Initiative 的联合核验说明](https://leanprover-community.github.io/blog/posts/riemann-hypothesis/)。 若书库所钉提交已收录该定理，定理环境引用对应 GID。经典 RH 的 GID 为 `D5/S3/Zeros/GRH.riemannHypothesis`。[D5 冻结记录](https://github.com/the-omega-institute/trureturing/blob/51b3225a38a341ff6436cd5f8851868f0d52d311/Golden/Frozen/state/D5/S3/Zeros/GRH.lean.json)
+
+### 链接与脚注语法
 
 | 写法 | 结果 |
 | --- | --- |
@@ -184,7 +337,7 @@ HTML 注释 `<!-- … -->` 不出现在任何输出中：其中的图片、链�
 **一句标题。** 引用可视化的一张实验卡：图贴在讲到它的那句话旁边。
 :::
 
-::: {.film src="001-golden-deficit"}
+::: {.film src="golden-deficit"}
 :::
 
 ::: {.slides src="overview"}
@@ -199,9 +352,11 @@ HTML 注释 `<!-- … -->` 不出现在任何输出中：其中的图片、链�
 
 外部资源：`src="trureturing-visualize:<id>"`、`src="trureturing-film:film-001-v1"`。HTML 中为交互嵌入或播放器；PDF/EPUB 中为缩略图/海报加在线地址。媒体块在各语言版本中也必须一一对应。
 
-可视化的每张实验卡都可以单独引用：`preset="<卡>"`（页面里的 `data-preset`）。HTML 中它是一张不带内部滚动的图，开在那张卡上，“全屏打开”进入同一状态的完整实验室；PDF/EPUB 中它是那张卡的带标签静态图 `viz/<id>/fig-<卡>.<语言>.jpg`（`node tools/node/viz-thumbs.mjs <book> <id>` 生成，提交入库）。把图放在讲到它的那句话旁边，图注用与图例相同的颜色词和符号；不带 `preset` 的嵌入是完整实验室，通常每个可视化在章末放一处。各语言版本引用的卡必须相同，`./tbook check` 会核对卡存在、版本一致、静态图齐全。设计与制作见 `skills/book-viz`。
+可视化的每张实验卡都可以单独引用：`preset="<卡>"`（页面里的 `data-preset`）。HTML 中它是一张不带内部滚动的图，开在那张卡上，“全屏打开”进入同一状态的完整实验室；PDF/EPUB 中它是那张卡的带标签静态图 `viz/<id>/fig-<卡>.<语言>.jpg`（`node tools/node/viz-thumbs.mjs <book> <id>` 生成，本地使用、不提交）。把图放在讲到它的那句话旁边，图注用与图例相同的颜色词和符号；不带 `preset` 的嵌入是完整实验室，通常每个可视化在章末放一处。各语言版本引用的卡必须相同，`./tbook check` 会核对卡存在、版本一致、静态图齐全。设计与制作见 `skills/book-viz`。
 
-本书的视频是构建产物：`./tbook build films|site|all` 渲染（输入未变时从缓存恢复），站点托管在 `<slug>/films/<id>/`。章节中的播放器播放 720p 旁白版、附 `film.json` 的 `outputs` 所列视频的下载链接（默认只构建 720p 旁白版与封面，1080p 与纯配乐版本列出才构建）；站点没有该视频时（缺少视频工具链且缓存未命中）显示海报与“视频未构建”。PDF/EPUB 显示提交的 `poster.jpg`，有 `base_url` 时加视频页地址。编写与构建见 `skills/book-film`。
+视频目录直接使用具体片名的 kebab-case 写法，例如 `golden-deficit`。`film.json` 只填写双语标题等内容元数据，不另填视频 ID 或所属章节；正文引用 `::: {.film src="golden-deficit"}`，各端显示片名，不显示视频编号。
+
+本书的视频是构建产物：`./tbook build films|site|all` 渲染（输入未变时从缓存恢复），站点托管在 `<slug>/films/<name>/`。章节中的播放器播放 720p 旁白版、附 `film.json` 的 `outputs` 所列视频的下载链接（默认只构建 720p 旁白版与封面，1080p 与纯配乐版本列出才构建）；站点没有该视频时（缺少视频工具链且缓存未命中）显示海报与“视频未构建”。PDF/EPUB 显示提交的 `poster.jpg`，有 `base_url` 时加视频页地址。编写与构建见 `skills/book-film`。
 
 ## 6. 多语言流程
 
@@ -212,10 +367,10 @@ HTML 注释 `<!-- … -->` 不出现在任何输出中：其中的图片、链�
 
 ## 7. 诚实标注
 
-- 只有 `LEAN ✓` 表示 Lean 内核验证；书面已证结果必须明确其 DOI 来源、证明责任和形式化请求，不得称为 Lean 已验证。
+- 只有 `LEAN ✓` 表示 Lean 内核验证；书面已证结果必须明确其 DOI 或源论文仓库、证明责任和形式化请求，不得称为 Lean 已验证。
 - 构建只在锁文件确认每条 GID 都是已冻结的 Lean 定理时显示 `LEAN ✓`；否则显示红色 `UNVERIFIED`（徽章在各端都不是链接），也不计入“LEAN ✓ n”等统计（`./tbook check` 会报错，不能发布）。页脚与账本只给锁文件解析了的声明链接（例如误引的 Lean 定义，链接到它的源码），锁文件没有的 GID 显示为不带链接的文字。
 - 不把存在性写成可构造，不把一个反例写成最小反例，不把示意图的数值写成实验或模拟结果。
-- 引用尚未形式化的文献结果时，可保留注明来源与边界的 `remark`；若要使用定理类环境和书面证明徽章，必须满足本节的 DOI、证明和请求登记要求。缺少 DOI 时不得用书面证明状态，也不要把已证结果误写成开放问题。
+- 引用尚未形式化的文献结果时，可保留注明来源与边界的 `remark`；若要使用定理类环境和书面证明徽章，必须满足本节的 DOI 或源论文仓库、证明和请求登记要求，不要把已证结果误写成开放问题。
 
 ## 8. `./tbook check` 常见报错
 
@@ -242,7 +397,7 @@ HTML 注释 `<!-- … -->` 不出现在任何输出中：其中的图片、链�
 | `could not verify that pinned commit …` | 设置 `TRURETURING_DIR` 指向含该提交的 checkout（必要时先 `git fetch`），或联网让 GitHub API 回答（设置 `GITHUB_TOKEN` 可免匿名限额）；GitHub Actions 中这是错误 |
 | `not listed in SUMMARY.md` | 加入 SUMMARY 或删除文件 |
 | `figure … has no caption` / `has a placeholder caption` | 给 `.figure` 块或图片写一句说明这张图的图注；“图 13”这样的编号不算图注 |
-| `… is stale: its script draws something else` / `has not been generated` | `./tbook fig build --book <slug>`，提交生成的 `figures/*.svg` |
+| `… is stale: its script draws something else` / `has not been generated` | `./tbook fig build --book <slug>`，生成本地 `figures/*.svg`，只提交脚本 |
 | `figure …: its smallest label (…) is … px on a phone, below 10 px`（警告，`site.toml` 可升为错误） | 做窄、分栏（`WRAP = True`）或加大最小字号，提示里给了具体数值（见 `skills/book-figure`） |
 | `… is a hand-drawn SVG with its colours written in`（警告） | 改写成图脚本 `figures/<name>.py`，用 `::: {.figure}` 引用；图片语法只留给照片一类 |
 | `… has text and is shown by the zh, en editions alike`（警告） | 每种语言一版标签：改成图脚本，或各语言各用一个文件 |
@@ -257,3 +412,70 @@ HTML 注释 `<!-- … -->` 不出现在任何输出中：其中的图片、链�
 TeX 源在导言区写 `\input{tbook-deck}`；用 `\begin{bookresult}{thm-…}` 引用书中 id，正文自己写，种类、编号、标题与 Lean 徽章由书和锁生成。开放问题没有 GID；未解析的 GID 显示 `UNVERIFIED` 并使检查失败。`\PinnedCommit` 显示当前钉版，`\FormalVerification` 生成本报告引用过的结果账本。按“标题页、提纲、section/subsection/frame、appendix”组织，逐帧写 `% Manuscript: ...`，用 `\note{...}` 保留演讲备注。
 
 `\BookViz{golden-carry}{plus}` 插入纸面静态图并链接在线实验；先用 `./tbook slides snapshots <book>` 生成并提交 `fig-<卡>.<语言>.paper.png`。`\BookFigure{phase-square}` 经现有 `figure.materialize(...,"paper")` 路径插图，检查会拒绝过期 SVG。章节仍用 `::: {.slides src="<deck>"}`，各语言媒体序列一致；deck 缺少该语言时链接所选第一语言。完整命令、源解析边界、自有主题与排版规范见 [theme/beamer/README.md](../theme/beamer/README.md) 和 `skills/book-slides`。
+
+## 统计与派生产物
+
+全书统计作为编译产物按需生成，源码只保存选择与引用。删除手工维护的总数、排名、声明表、地图数据与图片副本，避免增删章节或钉版时修改同一批统计文件；逐条数学证据仍在正文维护。下游自由选择需要的视图与展示方式，不默认向每本书追加统计页面。
+
+### 在正文直接引用
+
+```markdown
+::: {.stats src="summary"}
+:::
+
+下面的索引在构建时生成，逐条核对仍应回到正文的假设与结论。
+
+::: {.stats src="declarations" display="link" group="theorems" format="html"}
+查看定理声明索引
+:::
+```
+
+`display="embed"`（默认）把生成的 Markdown 表格嵌入 HTML、PDF 与 EPUB；`display="link"` 链接独立产物，`format` 可选 `html`（默认）、`markdown`、`csv` 或 `json`。Markdown 下载保留为纯文本资源，避免被 mdBook 当作章节链接。PDF/EPUB 中的产物链接指向站点所发布的副本。没有统计块的书不会生成这些视图。
+
+| `src` | 内容与口径 |
+| --- | --- |
+| `summary` | 唯一声明数与各类证据环境的简表 |
+| `evidence` | Lean 已验证、书面证明、开放条目与定义环境分别计数 |
+| `environments` | 各类环境的出现次数 |
+| `kinds` | 按 Lean 声明种类统计唯一声明 |
+| `chapters` | 子页面归入主章后的引用统计 |
+| `pages` | 每个出版源页面的引用统计 |
+| `declarations` | 带冻结源码链接的声明索引 |
+| `reuse` | 按引用源文件数与引用位置数排序的声明复用表 |
+
+引用按源位置去重，同一行重复链接不额外增加位置数。
+
+`declarations` 与 `reuse` 可用 `group="all|theorems|definitions|inline"` 选择分区。`theorems`、`definitions` 是环境引用的声明分区；`inline` 是没有环境引用的其余声明，不是证明等级。大索引可选择独立链接，正文只嵌入需要的简表。中英文统计块的视图、显示方式、格式与分区须逐项对齐，说明文字自然翻译。统计块不计为定理，不接受 `lean` 或其他证据属性；生成结果不回流为计数输入。
+
+### 导出或供其他消费者使用
+
+```bash
+./tbook stats --book example-monograph          # 只显示紧凑摘要
+./tbook stats --book example-monograph --write  # build/statistics/example-monograph.json
+./tbook stats --book example-monograph --json   # 标准输出完整明细
+./tbook stats --book example-monograph --write --view summary --view kinds --format markdown --format csv --lang zh --lang en
+./tbook stats --book example-monograph --write --view declarations --group theorems --format html
+```
+
+`--view`、`--format` 与 `--lang` 都可重复选择；指定视图而未指定格式时默认 Markdown。完整原始快照保存在 `build/statistics/<book>.json`，选定视图保存在 `build/statistics/<book>/<view>[.<group>].<lang>.<ext>`。这些文件均被 Git 忽略，内容未变时不重写。正文引用的产物由构建自动暂存和发布，不需要先手工运行统计命令。
+
+自定义静态图、交互页面、幻灯片或外部分析程序可以读取 JSON/CSV 编译产物；发布时按需作为附件或站点资源提供，不复制总数或整份数据到受版本管理的程序。不要维护会随统计重排的声明序号。
+
+环境次数、唯一声明数和跨章复用是不同的量；书面证明、开放问题、定义均不计入 `lean_verified`。“全书统计”与“证据概览”在 Lean 验证总数下列出无公理、依赖公理与公理依赖未知的环境次数，原始快照的 `lean_axioms` 也记录这三个计数。一个定理框引用多条声明时，全部明确无公理才计为无公理，有一条记录了所用公理便计为依赖公理，其余计为未知。只统计目录中的权威版本，忽略代码示例与未出版文件；声明仅限本书的正文及媒体引用，其他书的锁定声明不增加本书总数。`groups.inline` 是未被环境引用的分区，可能包含媒体消费者；查看各项 `citations[].via` 区分来源。旧生成索引仍存在时，可用 `[statistics].exclude = ["appendix-c.md"]` 排除它的声明链接；其中人工撰写的编号环境仍计入环境次数。
+
+其他确需保留的书库自有派生任务可继续使用 `./tbook sync --book <slug>` 与只读的 `--check`。在 `book.toml` 的 `[derived].command` 声明显式命令参数数组，以仓库根目录为工作目录，不经过 shell；`python3` 使用当前工具解释器。生成器支持 `--check`，只写内容实际变化的产物，不把全书统计写回源码。无配置的书不执行额外命令。
+
+`viz-thumbs.mjs` 为每页保存 `.stills.json`，保存在本地，不提交。它按页面、共享运行时、配色、字体、锁文件、工具及包版本的内容摘要核对输入，并核对每张成品图片的摘要；无变化时直接返回，不启动 Chromium。增引一张卡只补该卡，移除引用会清理无消费者的静帧；输出缺失、被修改或清单损坏会重出。正文普通措辞或源文件时间戳变化不触发图片重出。
+
+页面若只通过共享服务器把锁文件用于 `<a>` 的证据链接地址，既不读取锁数据，也不在画面中显示提交号、声明摘要等锁字段，可在登记项声明 `"capture_lock": "links"`。这时锁变化仍触发结构与证据检查、刷新发布链接，但不使静帧像素失效；默认 `"all"` 保持完整锁依赖。只有确认上述前提成立才能采用此声明，任意脚本读取或显示锁字段时保留默认值。
+
+浏览器套件的 `dependencies.json` 可用 `@lean-links` 声明仅供共享证据链接检查读取锁文件，替代整个锁文件的普通依赖。该声明把这部分责任交给每次钉版都运行的结构／静态证据校验；直接读取锁数据进行其他断言的套件仍登记 `trureturing.lock.json`。页面和测试源码变化仍照常执行回归。
+
+只读取登记表中本页面条目的套件可用 `@registry-entry` 替代登记表文件路径；新增或修改其他条目不重跑该套件。会检查其他页面、全表计数或登记顺序的套件仍保留整个 `visualizations.json` 的依赖。
+
+```bash
+node tools/node/viz-thumbs.mjs <book> <id> --check  # 不写入，不启动浏览器
+node tools/node/viz-thumbs.mjs <book> <id> --force  # 显式重采样，如核对另一渲染环境
+```
+
+清单证明源码与已生成图片的对应关系，不替代数学、页面行为或画面质量验收。首次引入清单需实际生成，不能给未经采样的旧图补签。普通措辞、钉版或统计变动先运行同步并看实际差异；只有改变的画面需要重新查看。静态 SVG 仍由脚本生成并逐字节核对；生成内容未改变时不重写。

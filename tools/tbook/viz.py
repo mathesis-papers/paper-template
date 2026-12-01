@@ -452,7 +452,7 @@ def _line_of(text: str, viz_id: str) -> int:
 
 
 def _ledger_has(ledger: lean.Ledger | None, lock: lean.Lock | None, path: str) -> bool | None:
-    """Whether ``path`` exists in trureturing at the pinned commit (None when no offline source can tell)."""
+    """Check an explicit repo-relative path at the pinned commit (None if unavailable offline)."""
     if ledger is None or lock is None:
         return None
     try:
@@ -462,7 +462,7 @@ def _ledger_has(ledger: lean.Ledger | None, lock: lean.Lock | None, path: str) -
     return None if data is None else bool(data)
 
 
-def check_native(book, *, lock: lean.Lock | None = None, ledger: lean.Ledger | None = None) -> list[Issue]:
+def check_native(book, *, lock: lean.Lock | None = None, ledger: lean.Ledger | None = None, generated: bool = False) -> list[Issue]:
     """Registry, Lean, page-contract, link, directory, thumbnail and test checks (no Node needed)."""
     issues: list[Issue] = []
     vdir = book.viz_dir
@@ -510,6 +510,8 @@ def check_native(book, *, lock: lean.Lock | None = None, ledger: lean.Ledger | N
         thumb = v.get("thumbnail")
         if isinstance(thumb, str) and thumb.strip() and (not thumb.startswith(f"{vid}/") or not thumb.lower().endswith(THUMB_EXT)):
             err(reg_file, line, f'{at}: thumbnail must be an image in {vid}/ (normally "{vid}/thumb.jpg")')
+        if v.get("capture_lock", "all") not in ("all", "links"):
+            err(reg_file, line, f"{at}: capture_lock must be all or links")
         if v.get("status") not in STATUSES:
             err(reg_file, line, f"{at}: status must be one of {', '.join(STATUSES)}")
         if not DATE_RE.match(str(v.get("added", ""))):
@@ -560,7 +562,7 @@ def check_native(book, *, lock: lean.Lock | None = None, ledger: lean.Ledger | N
             if "label" in ref and (not isinstance(ref["label"], str) or not ref["label"].strip()):
                 err(reg_file, line, f"{at}: lean[{k}].label must be a non-empty string when given")
             try:
-                lean.parse_gid(gid)
+                lean.parse_gid(gid, mode=lock.mode if lock else config.site_mode())
             except lean.LeanError:
                 err(reg_file, line, f"{at}: lean[{k}]: not a declaration GID: {gid}")
                 continue
@@ -577,7 +579,7 @@ def check_native(book, *, lock: lean.Lock | None = None, ledger: lean.Ledger | N
         if not ID_RE.match(vid):
             continue
         vpath = vdir / vid
-        if live and isinstance(thumb, str) and thumb.strip() and not (vdir / thumb).exists():
+        if live and isinstance(thumb, str) and thumb.strip() and (generated or thumb != f"{vid}/thumb.jpg") and not (vdir / thumb).exists():
             err(vdir / thumb, 0, f"{at}: thumbnail does not exist (run node tools/node/viz-thumbs.mjs {book.slug} {vid})")
         if live and not (vdir / "tests" / f"{vid}.test.mjs").exists():
             warn(vdir / "tests", 0, f"{at}: a live visualization should have a browser test tests/{vid}.test.mjs")
@@ -591,6 +593,13 @@ def check_native(book, *, lock: lean.Lock | None = None, ledger: lean.Ledger | N
             err(d, 0, f"viz/{d.name}/ is not registered in {REGISTRY}")
     tdir = vdir / "tests"
     if tdir.is_dir():
+        part_file = tdir / "execution-parts.json"
+        if part_file.exists():
+            from ci.viz_budget import parts
+            try:
+                parts(json.loads(part_file.read_text(encoding="utf-8")), [f.name for f in tdir.glob("*.test.mjs")])
+            except (ValueError, TypeError) as exc:
+                err(part_file, 0, str(exc))
         for f in sorted(tdir.glob("*.test.mjs")):
             if f.name[: -len(".test.mjs")] not in seen:
                 warn(f, 0, f"tests/{f.name} belongs to no registered visualization")
@@ -790,7 +799,7 @@ def check_page(book, vid: str, page: Path, ids: set[str], *, lock=None, ledger=N
         line = text.count("\n", 0, text.find(value)) + 1 if value else 0
         if kind == "gid":
             try:
-                lean.parse_gid(value)
+                lean.parse_gid(value, mode=lock.mode if lock else config.site_mode())
             except lean.LeanError:
                 err(line, f'data-lean-gid="{value}" is not a declaration GID')
                 continue
@@ -841,7 +850,7 @@ def check(book) -> list[Issue]:
     if not book.viz_dir.exists():
         return []
     lock = _lock()
-    ledger = lean.Ledger(lock.repo, offline=True) if lock else None
+    ledger = lean.Ledger(lock.repo, offline=True, mode=lock.mode, source_root=lock.source_root) if lock else None
     issues = check_native(book, lock=lock, ledger=ledger)
     issues.extend(check_scripts(book))
     return issues
@@ -923,7 +932,12 @@ def citations(book, viz_id: str) -> list[dict]:
     which removes the stills no chapter cites: an edition with a directory whose chapters cannot be selected
     (SUMMARY.md missing or unreadable, a listed chapter missing) raises :class:`VizError` rather than reading as
     citing nothing. An edition without a directory has no text, so it cites nothing (``./tbook check`` reports it)."""
-    out: list[dict] = []
+    return citation_index(book).get(viz_id, [])
+
+
+def citation_index(book) -> dict[str, list[dict]]:
+    """Group published embeds by visualization, loading each edition once; see :func:`citations`."""
+    out: dict[str, list[dict]] = {}
     for edition in book.editions:
         if not edition.dir.is_dir():
             continue
@@ -933,12 +947,14 @@ def citations(book, viz_id: str) -> list[dict]:
             raise VizError(f"cannot read the chapters of {edition.key}: " + "; ".join(broken))
         for doc in model.chapters:
             for env in doc.media:
-                if env.kind != "viz" or (env.attrs.get("src") or "").strip() != viz_id:
+                if env.kind != "viz":
                     continue
+                viz_id = (env.attrs.get("src") or "").strip()
                 preset = (env.attrs.get("preset") or "").strip()
                 height = _frame_height(env.attrs)[0]
-                out.append({"lang": edition.lang, "preset": preset if PRESET_RE.match(preset) else None,
-                            "height": DEFAULT_HEIGHT if height is None else height})
+                out.setdefault(viz_id, []).append({
+                    "lang": edition.lang, "preset": preset if PRESET_RE.match(preset) else None,
+                    "height": DEFAULT_HEIGHT if height is None else height})
     return out
 
 
@@ -1117,7 +1133,14 @@ def hub_html(site, book, lock: lean.Lock | None = None) -> str:
     pin = ""
     if lock:
         pin = (f'<a class="pill" href="{esc(lock.tree_url)}" target="_blank" rel="noopener">LEAN '
-               f'<strong>trureturing@{esc(lock.commit[:7])} ↗</strong></a>')
+               f'<strong>{esc(lock.repo_name)}@{esc(lock.commit[:7])} ↗</strong></a>')
+    lede, legend_lean = _pair("hero_lede"), _pair("legend_lean")
+    if lock and lock.mode == "lean-source":
+        lede = _pair("hero_lede_source", repo=lock.repo_name)
+        legend_lean = _pair("legend_lean_source", repo=lock.repo_name)
+    elif lock and lock.repo_name != "trureturing":
+        lede = lede.replace("trureturing", esc(lock.repo_name))
+        legend_lean = legend_lean.replace("trureturing", esc(lock.repo_name))
     head_fonts = ""
     if fonts:
         head_fonts = ('<link rel="preconnect" href="https://fonts.googleapis.com">\n'
@@ -1157,10 +1180,10 @@ def hub_html(site, book, lock: lean.Lock | None = None) -> str:
     <canvas id="field" aria-hidden="true"></canvas>
     <div class="hero-text">
       <h2 id="heroTitle">{_pair("hero_title")}</h2>
-      <p>{_pair("hero_lede")}</p>
+      <p>{lede}</p>
       <p class="tagline"><em>{_pair("tagline_em")}</em></p>
       <ul class="legend">
-        <li><span class="k ok">LEAN ✓</span>{_pair("legend_lean")}</li>
+        <li><span class="k ok">LEAN ✓</span>{legend_lean}</li>
         <li><span class="k">THEORY</span>{_pair("legend_theory")}</li>
         <li><span class="k num">NUM</span>{_pair("legend_num")}</li>
       </ul>
@@ -1249,7 +1272,7 @@ def build(site, book, out_dir: Path) -> None:
     if not book.viz_dir.exists():
         return
     lock = _lock()
-    problems = [i for i in check_native(book, lock=lock) if i.severity == "error"]
+    problems = [i for i in check_native(book, lock=lock, generated=True) if i.severity == "error"]
     if problems:
         shown = "\n  ".join(i.format() for i in problems[:12])
         more = f"\n  … and {len(problems) - 12} more" if len(problems) > 12 else ""

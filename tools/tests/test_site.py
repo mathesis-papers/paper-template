@@ -12,6 +12,7 @@ ledger is skipped without a trureturing checkout ($TRURETURING_DIR or ../truretu
 from __future__ import annotations
 
 import html.parser
+from dataclasses import replace
 import json
 import os
 import re
@@ -28,7 +29,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import tbook
-from tbook import config, doctor, lean, leanverify, paths, serve, site
+from tbook import config, doctor, lean, leanverify, paths, releases, serve, site, slides
 
 GID_3V = "D5/S1/Deficit/DeficitThreeValued.deficit_three_valued"
 GID_INT = "D5/S1/Deficit/DeficitInteger.deficit_integer"
@@ -152,7 +153,7 @@ def fake_media(viz_items=None, slides_items=None, film_items=None, *, viz_build=
         "viz": SimpleNamespace(items=lambda book: list(viz_items or []), build=viz_build or default_viz_build),
         "slides": SimpleNamespace(items=lambda book: list(slides_items or []), publish=slides_publish or default_slides_publish,
                                   build=lambda *a: (_ for _ in ()).throw(AssertionError("slides.build must not be used"))),
-        "films": SimpleNamespace(items=lambda book: list(film_items or []), build=film_build or (lambda *a: None)),
+        "films": SimpleNamespace(items=lambda book, *, site: list(film_items or []), build=film_build or (lambda *a: None)),
     }
     return lambda part: mods[part]
 
@@ -171,7 +172,8 @@ class SiteCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="tbook-site-"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-        self.site = config.load_site()
+        self.site = replace(config.load_site(), pdf_release_only=False,
+                            epub_release_only=False, film_release_only=False, nyx_assistant=False)
         self.build_root = self.tmp / "build"
         self.out = self.tmp / "out"
 
@@ -242,7 +244,179 @@ class SiteHelpersTest(unittest.TestCase):
         self.assertIn(':root[data-lang="zh"] [data-l]:not([data-l="zh"])', style)
 
 
+class StaticSiteTest(SiteCase):
+    def setUp(self):
+        super().setUp()
+        self.site = replace(self.site, root=self.tmp)
+        self.static = self.tmp / "static"
+        self.out = self.tmp / "_site"
+
+    def test_full_build_copies_static_pages_and_nested_assets(self):
+        authored = {
+            "cinema/index.html": b'<link rel="stylesheet" href="assets/style.css">',
+            "cinema/assets/style.css": b"body { margin: 0; }",
+            "cinema/assets/player.js": b"export {};",
+            "cinema/assets/images/still.png": PNG,
+            "robots.txt": b"User-agent: *\n",
+        }
+        for name, contents in authored.items():
+            source = self.static / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(contents)
+        self.run_build([])
+        for name, contents in authored.items():
+            self.assertEqual((self.out / name).read_bytes(), contents)
+        (self.static / "robots.txt").unlink()
+        self.run_build([])
+        self.assertFalse((self.out / "robots.txt").exists())
+
+    def test_missing_static_is_a_noop(self):
+        self.assertEqual(site.publish_static(self.tmp, self.out, set()), [])
+        self.assertFalse(self.out.exists())
+        self.run_build([])
+        self.assertTrue((self.out / "index.html").is_file())
+        self.assertTrue((self.out / ".nojekyll").is_file())
+
+    def test_hidden_entries_are_skipped_at_each_level(self):
+        write(self.static / "cinema/index.html", "page")
+        for name in (".env", ".git/config", "cinema/.env", "cinema/.private/secret.txt"):
+            write(self.static / name, "hidden")
+        write(self.static / "cinema/.private/hidden.html", "hidden")
+        (self.static / "hidden.html").symlink_to("cinema/.private/hidden.html")
+        self.assertEqual(site.publish_static(self.tmp, self.out, set()), ["cinema/index.html"])
+        self.assertEqual(list(self.out.rglob("*")), [self.out / "cinema", self.out / "cinema/index.html"])
+
+    def test_top_level_generated_routes_are_reserved_for_the_entire_site(self):
+        for name in ("index.html", "assets", "ASSETS", "demo", "zh", "en", "404.html", "manifest.json", ".nojekyll"):
+            with self.subTest(name=name), mock.patch.object(config, "book_slugs", return_value=["demo"]):
+                path = self.static / name
+                if name in {"assets", "demo", "zh", "en"}:
+                    path.mkdir(parents=True)
+                else:
+                    write(path, "authored")
+                with self.assertRaisesRegex(config.ConfigError, f"static/{re.escape(name)} collides with generated site route"):
+                    self.run_build([])
+                if path.is_dir():
+                    path.rmdir()
+                else:
+                    path.unlink()
+
+    def test_escaping_file_and_directory_symlinks_are_rejected(self):
+        outside = write(self.tmp / "private/secret.txt", "private")
+        write(self.static / "cinema/index.html", "page")
+        for target in (outside, outside.parent):
+            with self.subTest(target=target):
+                link = self.static / "cinema/shortcut"
+                link.symlink_to(target, target_is_directory=target.is_dir())
+                with self.assertRaisesRegex(config.ConfigError, "static/cinema/shortcut: symlink points outside static/"):
+                    self.run_build([])
+                self.assertFalse((self.out / "cinema").exists())
+                link.unlink()
+
+    def test_internal_file_and_directory_links_copy_content(self):
+        write(self.static / "cinema/index.html", "page")
+        (self.static / "cinema/home.html").symlink_to("index.html")
+        (self.static / "screening").symlink_to("cinema", target_is_directory=True)
+        self.run_build([])
+        for name in ("cinema/home.html", "screening/index.html", "screening/home.html"):
+            published = self.out / name
+            self.assertEqual(published.read_text(), "page")
+            self.assertFalse(published.is_symlink())
+        (self.static / "cinema/loop").symlink_to("..", target_is_directory=True)
+        with self.assertRaisesRegex(config.ConfigError, "directory cycle"):
+            self.run_build([])
+
+    def test_static_root_symlink_is_rejected(self):
+        outside = write(self.tmp / "private/secret.txt", "private")
+        self.static.symlink_to(outside.parent, target_is_directory=True)
+        with self.assertRaisesRegex(config.ConfigError, "static/ must be a directory inside the repository"):
+            self.run_build([])
+        self.assertFalse(self.out.exists())
+
+    def test_site_output_cannot_replace_static_sources(self):
+        self.out = self.static
+        source = write(self.static / "cinema/index.html", "page")
+        write(self.static / "manifest.json", "marker")
+        with self.assertRaisesRegex(config.ConfigError, "site output .* overlaps static/"):
+            self.run_build([])
+        self.assertEqual(source.read_text(), "page")
+
+    def test_media_rebuild_preserves_static_page_sharing_hidden_book_slug(self):
+        with mock.patch.object(config, "hidden_books", return_value=["cinema"]):
+            source = write(self.static / "cinema/index.html", "page")
+            self.run_build([])
+            source.write_text("updated page")
+            self.run_build([], only={"viz"})
+        self.assertEqual((self.out / "cinema/index.html").read_text(), "page")
+
+
 class SiteBuildTest(SiteCase):
+    def test_empty_release_only_site_needs_no_github_access(self):
+        self.site = replace(self.site, pdf_release_only=True, epub_release_only=True, film_release_only=True)
+        with (mock.patch.object(releases, "pdf_assets") as fetch_assets,
+              mock.patch.object(releases, "epub_assets") as fetch_epubs,
+              mock.patch.object(releases, "film_assets") as fetch_films):
+            out = self.run_build([])
+        fetch_assets.assert_not_called()
+        fetch_epubs.assert_not_called()
+        fetch_films.assert_not_called()
+        manifest = json.loads((out / "manifest.json").read_text())
+        self.assertEqual(manifest["release_pdf_digest"], releases.pdf_digest({}))
+        self.assertNotIn("release_epub_digest", manifest)
+
+    def test_release_only_downloads_use_assets_and_ignore_local_pdfs(self):
+        book = make_book(self.tmp)
+        fake_build(self.build_root, book)
+        self.site = replace(self.site, pdf_release_only=True)
+        name = book.artifact("zh", "pdf", "screen")
+        urls = "https://github.com/owner/books/releases/download/v1.2.3/"
+        slide = "test-book-overview-en.pdf"
+
+        def publish_slides(site_, book_, dest):
+            write(Path(dest) / "overview" / "en" / "index.html", "deck")
+
+        media = fake_media(slides_items=[SLIDES_ITEM], slides_publish=publish_slides)
+        assets = {name: releases.PdfAsset(urls + name, 1024),
+                  slide: releases.PdfAsset(urls + slide, 2048)}
+        for available in (assets, {}):
+            with self.subTest(available=bool(available)), mock.patch.object(releases, "pdf_assets", return_value=available):
+                out = self.run_build([book], media=media)
+                self.assertEqual(list(out.rglob("*.pdf")), [])
+                landing = (out / book.slug / "index.html").read_text()
+                hub = (out / "index.html").read_text()
+                self.assertEqual(urls + name in hub, bool(available))
+                self.assertEqual(urls + name in landing, bool(available))
+                self.assertEqual(urls + slide in landing, bool(available))
+                self.assertNotIn(book.artifact("en", "pdf", "print"), landing)
+                self.assertIn("downloads/" + book.artifact("zh", "epub"), landing)
+                manifest = json.loads((out / "manifest.json").read_text())
+                self.assertEqual(manifest["release_pdf_digest"], releases.pdf_digest(available))
+                self.assertNotIn("pdf", {f["kind"] for f in manifest["books"][0]["files"]})
+
+    def test_release_only_epub_uses_the_current_edition_asset(self):
+        book = make_book(self.tmp)
+        fake_build(self.build_root, book)
+        self.site = replace(self.site, epub_release_only=True)
+        name = book.artifact("zh", "epub")
+        other_version = replace(book, version="0.0.1").artifact("en", "epub")
+        url = "https://example.org/releases/download/"
+        assets = {name: releases.ReleaseAsset(url + name, 42),
+                  other_version: releases.ReleaseAsset(url + other_version, 42)}
+        with mock.patch.object(releases, "epub_assets", return_value=assets):
+            out = self.run_build([book])
+
+        self.assertEqual(list(out.rglob("*.epub")), [])
+        for page in (out / "index.html", out / book.slug / "index.html"):
+            html = page.read_text()
+            self.assertIn(url + name, html)
+            self.assertNotIn("downloads/" + name, html)
+            self.assertNotIn(other_version, html)
+            self.assertNotIn(book.artifact("en", "epub"), html)
+            self.assertIn("downloads/" + book.artifact("zh", "pdf", "screen"), html)
+        manifest = json.loads((out / "manifest.json").read_text())
+        self.assertEqual(manifest["release_epub_digest"], releases.asset_digest(assets))
+        self.assertNotIn("epub", {f["kind"] for f in manifest["books"][0]["files"]})
+
     def test_full_build(self):
         book = make_book(self.tmp)
         fake_build(self.build_root, book)
@@ -301,6 +475,26 @@ class SiteBuildTest(SiteCase):
         self.assertIn("test-book/slides/overview/test-book-overview-zh.pdf", files)
         self.assertIn("test-book/cover-zh.png", files)
 
+    def test_book_landing_shows_lean_axiom_counts(self):
+        book = make_book(self.tmp)
+        lock = site_lock()
+        lock.declarations[GID_3V]["axioms"] = []
+        for edition in book.editions:
+            chapter = edition.dir / "ch01.md"
+            with chapter.open("a", encoding="utf-8") as target:
+                target.write(f'\n::: {{.theorem #thm-c lean="{GID_3V} {GID_INT}"}}\nZ\n:::\n')
+        out = self.run_build([book], lock=lock)
+
+        for lang in ("zh", "en"):
+            landing = (out / lang / book.slug / "index.html").read_text()
+            breakdown = landing.split('<dd class="stat-breakdown">', 1)[1].split("</dl>", 1)[0]
+            for status, count in (("free", 1), ("depends", 0), ("unknown", 2)):
+                row = breakdown.split(f'<div class="{status}">', 1)[1].split("</div>", 1)[0]
+                self.assertIn(config.s(lang, "frozen." + status), row)
+                self.assertIn(f"<dd>{count}</dd>", row)
+            self.assertIn('<dd>3</dd><dd class="stat-breakdown">', landing)
+        self.assertNotIn('class="stat-breakdown"', (out / "index.html").read_text())
+
     def test_academic_pdf_is_downloadable_and_in_manifest(self):
         book = make_book(self.tmp)
         fake_build(self.build_root, book)
@@ -320,7 +514,9 @@ class SiteBuildTest(SiteCase):
         book = make_book(self.tmp)
         fake_build(self.build_root, book)
         out = self.run_build([book], media=fake_media(viz_items=[VIZ_ITEM], slides_items=[SLIDES_ITEM]))
-        for page in (out / "index.html", out / "test-book" / "index.html"):
+        for rel in ("index.html", "test-book/index.html", "en/index.html", "en/test-book/index.html",
+                    "zh/index.html", "zh/test-book/index.html"):
+            page = out / rel
             for tag, attr, value in parse(page.read_text()).links:
                 if value.startswith(("https://", "http://", "#")):
                     continue
@@ -329,6 +525,14 @@ class SiteBuildTest(SiteCase):
                 if value.endswith("/"):
                     target = target / "index.html"
                 self.assertTrue(target.exists(), f"{page.relative_to(out)}: broken {attr} {value}")
+
+    def test_language_routes_do_not_overwrite_a_book_with_the_same_slug(self):
+        book = make_book(self.tmp, "en")
+        fake_build(self.build_root, book)
+        out = self.run_build([book])
+        self.assertIn('href="./?lang=en" data-lang-set="en"', (out / "index.html").read_text())
+        self.assertIn('id="book-title"', (out / "en" / "index.html").read_text())
+        self.assertIn('data-page-lang="zh"', (out / "zh" / "en" / "index.html").read_text())
 
     def test_escaping(self):
         book = make_book(self.tmp, title_zh='<script>alert("x")</script>', title_en="A & B")
@@ -341,6 +545,17 @@ class SiteBuildTest(SiteCase):
             self.assertIn("A &amp; B", text)
             scripts = [t for t, a in parse(text).tags if t == "script"]
             self.assertEqual(len(scripts), 1)  # only assets/site.js
+
+    def test_nyx_reader_on_localized_pages(self):
+        self.site = replace(self.site, nyx_assistant=True)
+        book = make_book(self.tmp)
+        out = self.run_build([book])
+        for path in ("index.html", "en/index.html", "zh/test-book/index.html"):
+            page = out / path
+            assets = [(page.parent / src.split("?")[0]).resolve() for tag, attr, src in parse(page.read_text()).links
+                      if (tag, attr) in {("link", "href"), ("script", "src")} and "nyx-reader" in src]
+            self.assertCountEqual(assets, [(out / "assets" / name).resolve() for name in ("nyx-reader.css", "nyx-reader.js")])
+            self.assertTrue(all(asset.is_file() for asset in assets))
 
     def test_partial_outputs_and_css_cover(self):
         book = make_book(self.tmp)
@@ -581,8 +796,13 @@ const { chromium } = require(path.join(process.env.TBOOK_ROOT_DIR, 'node_modules
   try {
     for (const job of jobs) {
       const page = await browser.newPage({ viewport: { width: job.width, height: job.height || 900 } });
-      await page.route(/^https?:\/\//, (route) => route.abort());  // web fonts: the declared stacks are what is tested
+      const origin = new URL(job.url).origin;
+      await page.route(/^https?:\/\//, (route) =>
+        new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
       await page.goto(job.url, { waitUntil: 'load' });
+      if (job.startUrl) await page.waitForURL(job.startUrl);
+      if (job.click) await page.locator(job.click).click();
+      if (job.endUrl) await page.waitForURL(job.endUrl);
       out.push(await page.evaluate(job.expr));
       await page.close();
     }
@@ -629,6 +849,65 @@ class BrowserLayoutTest(SiteCase):
                            env=dict(os.environ, TBOOK_ROOT_DIR=str(paths.ROOT), TBOOK_CHROMIUM=doctor.chromium_path()))
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
+
+    def test_localized_paths_preserve_legacy_query_and_fragment(self):
+        book = make_book(self.tmp)
+        fake_build(self.build_root, book)
+        out = self.run_build([book])
+        server = serve.make_server(0, out, base="/repo/")
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_address[1]}/repo/"
+        english = base + "en/test-book/?track=1#contents"
+        chinese = base + "zh/test-book/?track=1#contents"
+        result, hub = self.browse([
+            {"url": base + "test-book/?lang=en&track=1#contents", "startUrl": english,
+             "width": 1200, "click": '[data-lang-set="zh"]', "endUrl": chinese,
+             "expr": """({
+                 lang: document.documentElement.lang,
+                 preference: localStorage.getItem('tr-lang'),
+                 library: document.querySelector('a.crumb').href,
+                 chapter: document.querySelector('a[href$="/zh/ch01.html"]').href,
+                 current: document.querySelector('[aria-current="page"]').dataset.langSet
+             })"""},
+            {"url": base + "en/", "width": 1200,
+             "expr": """({
+                 lang: document.documentElement.lang,
+                 preference: localStorage.getItem('tr-lang'),
+                 book: document.querySelector('.more a').href
+             })"""},
+        ])
+        self.assertEqual(result, {"lang": "zh-CN", "preference": "zh", "library": base + "zh/",
+                                  "chapter": base + "test-book/zh/ch01.html", "current": "zh"})
+        self.assertEqual(hub, {"lang": "en", "preference": "en", "book": base + "en/test-book/"})
+
+    def test_book_edition_links_and_landing_use_the_reading_language(self):
+        root = self.tmp / "edition-language"
+        script = (paths.THEME / "mdbook" / "tr-book.js").read_text(encoding="utf-8")
+        write(root / "tr-book.js", script)
+        write(root / "book" / "en" / "chapter.html",
+              '<!doctype html><div id="mdbook-menu-bar"><div class="right-buttons"></div></div>'
+              '<script>window.TR_EDITIONS = {current: "en", landing: "../", langs: '
+              '[{code: "zh", short: "中"}, {code: "en", short: "EN"}]}; window.path_to_root = "./";</script>'
+              '<script src="../../tr-book.js"></script>')
+        server = serve.make_server(0, root, base="/")
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_address[1]}/"
+        result, = self.browse([{"url": base + "book/en/chapter.html?highlight=example#section", "width": 1024,
+                               "expr": """({
+                                   edition: document.querySelector('a.tr-lang').href,
+                                   landing: document.querySelector('.tr-menu-home').href,
+                                   stored: localStorage.getItem('tr-lang')
+                               })"""}])
+        self.assertEqual(result, {
+            "edition": base + "book/zh/chapter.html?highlight=example#section",
+            "landing": base + "book/?lang=en",
+            "stored": "en",
+        })
 
     def test_cjk_search_teasers_are_bounded_and_show_the_match(self):
         """An unspaced paragraph must not fill the results page or lose a match far from its start."""
@@ -804,42 +1083,54 @@ class BrowserLayoutTest(SiteCase):
 # --------------------------------------------------------------------------- shared language choice
 
 
-# Runs a language-switch script against a stub DOM; prints the language it settles on and what it stored.
+# Runs a language-switch script against a stub DOM and records the resulting language, storage and URL.
 LANG_HARNESS = r"""
 const vm = require('vm'), fs = require('fs');
-const [file, search, stored, navLang, click] = JSON.parse(process.argv[1]);
+const [file, suffix, stored, navLang, click] = JSON.parse(process.argv[1]);
+let location = new URL('https://x.org/repo/page/' + suffix);
 const store = new Map(Object.entries(stored)), attrs = {}, handlers = {};
 const root = { dataset: {}, lang: '', setAttribute(k, v) { attrs[k] = String(v); }, getAttribute(k) { return k in attrs ? attrs[k] : null; },
                classList: { toggle() {} } };
 attrs['data-langs'] = 'zh en';
 attrs['data-default-lang'] = 'zh';
-const button = (lang) => ({ dataset: { langSet: lang }, getAttribute: (k) => (k === 'data-lang-set' ? lang : null), setAttribute() {},
+const button = (lang) => ({ dataset: { langSet: lang }, getAttribute: (k) => (k === 'data-lang-set' ? lang : null), setAttribute() {}, removeAttribute() {},
                             closest() { return this; }, addEventListener(ev, fn) { (handlers['btn-' + lang] = handlers['btn-' + lang] || []).push(fn); } });
 const buttons = [button('zh'), button('en')];
 const document = { documentElement: root, title: '', querySelectorAll: (s) => (s === '[data-lang-set]' ? buttons : []),
                    addEventListener(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn); } };
-const ctx = { document, navigator: { language: navLang, languages: [navLang] }, location: { search, href: 'https://x.org/p' + search },
+const history = { state: { page: 1 }, replaceState(state, title, url) { this.state = state; location = new URL(url, location); } };
+const ctx = { document, navigator: { language: navLang, languages: [navLang] }, get location() { return location; },
               localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
-              URLSearchParams, URL, history: { replaceState() {} }, getComputedStyle: () => ({ getPropertyValue: () => '' }),
+              URLSearchParams, URL, history, getComputedStyle: () => ({ getPropertyValue: () => '' }),
               setTimeout, clearTimeout, setInterval, console };
 ctx.window = ctx; ctx.addEventListener = () => {};
 vm.runInNewContext(fs.readFileSync(file, 'utf8'), ctx, { filename: file });
 (handlers.DOMContentLoaded || []).forEach((fn) => fn());
 if (click) {
   const b = buttons.find((x) => x.dataset.langSet === click);
-  (handlers['btn-' + click] || []).forEach((fn) => fn({ currentTarget: b, target: b }));
+  (handlers['btn-' + click] || []).forEach((fn) => fn({ currentTarget: b, target: b, preventDefault() {} }));
   (handlers.click || []).forEach((fn) => fn({ target: b }));
 }
-process.stdout.write(JSON.stringify({ lang: root.dataset.lang || attrs['data-lang'], stored: Object.fromEntries(store) }));
+process.stdout.write(JSON.stringify({ lang: root.dataset.lang || attrs['data-lang'], stored: Object.fromEntries(store),
+                                     url: location.href, history: history.state }));
 """
 
 
 @unittest.skipUnless(shutil.which("node"), "node not available")
 class SharedLanguageTest(unittest.TestCase):
-    """The library, landing pages, visualizations and films page remember the language under one key, tr-lang."""
+    """The site and media share a language preference and support shareable language URLs."""
 
     SCRIPTS = {"site": paths.THEME / "site" / "site.js", "viz": paths.THEME / "viz" / "shell.js",
                "films": paths.THEME / "film" / "site" / "films.js"}
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = Path(tempfile.mkdtemp(prefix="tbook-language-"))
+        cls.addClassCleanup(shutil.rmtree, tmp, True)
+        with mock.patch.object(lean.Lock, "load", return_value=None):
+            page = slides.index_html(config.load_site(), make_book(tmp), [])
+        script = page.split("\n<script>\n", 1)[1].split("\n</script>\n", 1)[0]
+        cls.SCRIPTS = {**cls.SCRIPTS, "slides": write(tmp / "slides.js", script)}
 
     def run_script(self, which: str, *, search: str = "", stored=None, nav: str = "zh-CN", click: str = "") -> dict:
         import subprocess
@@ -858,9 +1149,42 @@ class SharedLanguageTest(unittest.TestCase):
 
     def test_query_beats_choice_and_browser_language_is_the_fallback(self):
         for which in self.SCRIPTS:
-            self.assertEqual(self.run_script(which, search="?lang=zh", stored={"tr-lang": "en"})["lang"], "zh", which)
-            self.assertEqual(self.run_script(which, nav="en-US")["lang"], "en", which)
+            result = self.run_script(which, search="?lang=zh", stored={"tr-lang": "en"})
+            self.assertEqual(result["lang"], "zh", which)
+            self.assertEqual(result["stored"], {"tr-lang": "zh"}, which)
+            self.assertEqual(self.run_script(which, search="?lang=invalid", stored={"tr-lang": "en"})["lang"], "en", which)
+            self.assertEqual(self.run_script(which, nav="en-US")["lang"], "zh" if which == "slides" else "en", which)
             self.assertEqual(self.run_script(which, nav="zh-TW")["lang"], "zh", which)
+
+    def test_language_from_a_shared_link_carries_over_to_the_next_page(self):
+        for which in self.SCRIPTS:
+            with self.subTest(which=which):
+                opened = self.run_script(which, search="?lang=en", stored={"tr-lang": "zh"})
+                next_page = self.run_script("site", search="?other=1#section", stored=opened["stored"])
+                self.assertEqual(next_page["lang"], "en")
+                self.assertEqual(next_page["url"], "https://x.org/repo/page/?other=1&lang=en#section")
+
+    def test_selection_writes_a_shareable_url(self):
+        for which in self.SCRIPTS:
+            for query, choice in (("?preset=example", "en"), ("?preset=example&lang=en", "zh"),
+                                  ("?preset=example", "zh")):
+                with self.subTest(which=which, query=query, choice=choice):
+                    result = self.run_script(which, search=query + "#example", click=choice)
+                    self.assertEqual(result["lang"], choice)
+                    suffix = f"?preset=example&lang={choice}#example"
+                    self.assertEqual(result["url"], "https://x.org/repo/page/" + suffix)
+                    self.assertEqual(result["history"], {"page": 1})
+                    other = "en" if choice == "zh" else "zh"
+                    reopened = self.run_script(which, search=suffix, stored={"tr-lang": other})
+                    self.assertEqual(reopened["lang"], choice)
+
+    def test_embedded_viz_keeps_the_saved_preference(self):
+        opened = self.run_script("viz", search="?embed=1&preset=example&lang=en", stored={"tr-lang": "zh"})
+        self.assertEqual(opened["lang"], "en")
+        self.assertEqual(opened["stored"], {"tr-lang": "zh"})
+        result = self.run_script("viz", search="?embed=1&preset=example&lang=zh", stored={"tr-lang": "zh"}, click="en")
+        self.assertEqual(result["lang"], "en")
+        self.assertEqual(result["stored"], {"tr-lang": "zh"})
 
     def test_older_keys_are_still_read(self):
         self.assertEqual(self.run_script("viz", stored={"trv-lang": "en"})["lang"], "en")

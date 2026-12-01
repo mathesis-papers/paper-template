@@ -1,5 +1,19 @@
 # Upstream release requirement
 
+The combined template uses books template `v1.29.2` at
+`e2186a61441bb9322737bbbb80795f91eb117d81`. Use
+`./tbook template update --layer upstream --to v1.29.2` for the book engine.
+The Mathesis layer has its own version, manifest and update command.
+
+When upgrading an existing selected paper from 0.8.2, upstream may report a
+conflict at `CONTRIBUTING.md`. Keep the publisher's original file and verify its
+digest against `.mathesis/generated.json` before removing the upstream
+`CONTRIBUTING.md.template-new` copy. The v1.0.0 book migration also stages the
+removal of reproducible assets from Git. Review its staged changes before
+committing the update.
+
+## Earlier book baseline
+
 Mathesis layer **0.5.0 requires trureturing-books-template ≥ 0.8.2**.
 Use ordinary upstream template releases; no pull-request heads are pinned.
 The combined template and first paper were upgraded with:

@@ -27,7 +27,7 @@
 3. **Build**: ``mdbook build -d <out_dir>`` with the mdBook binary from ``$MDBOOK`` or
    ``PATH`` (0.5.x). mdBook writes "Suggest an edit" links as ``…/<edition dir>/src/<chapter>.md``;
    :func:`fix_edit_links` drops the staged ``src/`` (and the link of the generated ledger), and
-   :func:`restore_title_math` restores pre-rendered title math in the TOCs and menu title;
+   :func:`restore_toc_titles` restores pre-rendered title math in the TOCs and menu title;
    :func:`tbook.site.fix_print_media` points the iframes and video posters of ``print.html`` at
    their targets (mdBook rewrites only links and images there for nested chapters).
 
@@ -251,8 +251,8 @@ def book_toml(site: config.Site, book: config.Book, edition: config.Edition,
         "use-boolean-and = true",
         "",
         "[output.html.fold]",
-        "enable = true",
-        "level = 1",
+        f"enable = {str(book.fold_enable).lower()}",
+        f"level = {book.fold_level}",
         "",
         "[output.html.playground]",
         "runnable = false",
@@ -504,6 +504,11 @@ def stage_edition(site: config.Site, book: config.Book, edition: config.Edition,
         rel = posixpath.join(ctx.book_prefix, p.resolve().relative_to(book_dir).as_posix())
         _copy(p, src / rel)
         stage.copied.append(rel)
+    for rel, text in sorted(ctx.book_texts.items()):
+        target = src / ctx.book_prefix / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        stage.copied.append(posixpath.join(ctx.book_prefix, rel))
     stage.warnings += ctx.issues
 
     # Theme.
@@ -535,6 +540,11 @@ def stage_edition(site: config.Site, book: config.Book, edition: config.Edition,
     css = [f"{ASSET_DIR}/tokens.css", f"{ASSET_DIR}/tr-palette.css", f"{ASSET_DIR}/katex/katex.min.css",
            f"{ASSET_DIR}/tr-book.css", f"{ASSET_DIR}/tr-figure.css"]
     js = [f"{ASSET_DIR}/tr-editions.js", f"{ASSET_DIR}/tr-book.js"]
+    if site.nyx_assistant:
+        shutil.copy2(MDBOOK_THEME / "nyx-reader.css", assets / "nyx-reader.css")
+        css.append(f"{ASSET_DIR}/nyx-reader.css")
+        shutil.copy2(MDBOOK_THEME / "nyx-reader.js", assets / "nyx-reader.js")
+        js.append(f"{ASSET_DIR}/nyx-reader.js")
     # mdBook strips markup while parsing SUMMARY and escapes it again in its TOC helper.
     # Render title fragments with the chapters, give mdBook their visible text (also used
     # by <title> and search), then restore the markup in the two generated TOCs.
@@ -565,30 +575,33 @@ def stage_edition(site: config.Site, book: config.Book, edition: config.Edition,
 
 _TOC_TITLE_RE = re.compile(
     r'(?P<open><li class="part-title">|<span class="chapter-link-wrapper">'
-    r'(?:<a\b[^>]*>|<span>)(?:<strong\b[^>]*>.*?</strong> )?)(?P<title>[^<]*)')
+    r'(?:<a\b[^>]*>|<span>))(?P<label><strong\b[^>]*>.*?</strong> )?(?P<title>[^<]*)')
 
 
-def restore_title_math(out_dir: Path, stage: Stage, model: EditionModel, edition: config.Edition) -> None:
-    """Restore pre-rendered math in mdBook 0.5's JS and no-JS TOCs and book menu title.
+def restore_toc_titles(out_dir: Path, stage: Stage, model: EditionModel, edition: config.Edition) -> None:
+    """Apply display numbering and pre-rendered math to mdBook’s JS and no-JS TOCs.
 
     Match entries in SUMMARY order, including drafts: identical visible titles can have
     different formulas, or one may contain escaped literal dollars. Rehash the modified
     TOC script and update its references so browsers do not reuse the old contents.
     """
-    if not stage.title_math:
+    # mdBook derives TOC depth from its native section numbers. Apply the display
+    # numbers only after it has nested the links and installed the fold controls.
+    relabel = bool(edition.book.unnumbered) and section_labels(edition.book)
+    if not stage.title_math and not relabel:
         return
     assert model.summary is not None
-    entries: list[str] = []
+    entries: list[tuple[str, str]] = []
     part = ""
     for ch in model.summary.chapters:
         if ch.section == "numbered":
             if ch.part != part:
                 part = ch.part
-                entries.append(part)
+                entries.append((part, ""))
         elif ch.path not in stage.chapters:
             continue
-        entries.append(ch.title_md)
-    entries.append("")  # generated verification ledger
+        entries.append((ch.title_md, ch.number_label))
+    entries.append(("", ""))  # generated verification ledger
 
     def toc(text: str, *, javascript: bool = False) -> str:
         index = 0
@@ -597,13 +610,15 @@ def restore_title_math(out_dir: Path, stage: Stage, model: EditionModel, edition
             nonlocal index
             if index >= len(entries):
                 raise HtmlError("mdBook TOC structure changed: unexpected title entry")
-            markup = stage.title_math.get(entries[index])
+            title, number = entries[index]
+            markup = stage.title_math.get(title)
             index += 1
-            if markup is None:
-                return m.group(0)
-            if javascript:
+            label = m["label"] or ""
+            if relabel and label:
+                label = f'<strong aria-hidden="true">{number}.</strong> ' if number else ""
+            if javascript and markup is not None:
                 markup = markup.replace("\\", "\\\\").replace("'", "\\'")
-            return m["open"] + markup
+            return m["open"] + label + (markup if markup is not None else m["title"])
 
         result = _TOC_TITLE_RE.sub(replace, text)
         if index != len(entries):
@@ -802,7 +817,7 @@ def build_edition(site, book, edition, model, lock, out_dir: Path) -> Path:
         _warn(edition.key, [f"{len(errors)} model error(s) in {edition.key}; run ./tbook check"])
     _warn(edition.key, stage.warnings)
     _warn(edition.key, run_mdbook(stage.root, out_dir))
-    restore_title_math(out_dir, stage, model, edition)
+    restore_toc_titles(out_dir, stage, model, edition)
     generated = {ledger.LEDGER_FILE} | ({"404.md"} if "404.md" not in stage.chapters else set())
     fix_edit_links(out_dir, edit_url_prefix(site, edition), generated)
     augment_search(out_dir)

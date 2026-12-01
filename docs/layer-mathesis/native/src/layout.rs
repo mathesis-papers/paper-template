@@ -165,14 +165,16 @@ pub fn tree_entries(root: &Path, rules: &Value) -> Result<Vec<(PathBuf, String)>
             }
             continue;
         }
-        let local = contains(
-            rules,
-            "local_only",
-            entry.file_name().to_str().unwrap_or(""),
-        ) || matches(
-            r"^books/[a-z0-9]+(?:-[a-z0-9]+)*/films/\d{3}-[a-z0-9]+(?:-[a-z0-9]+)*/out$",
-            &name,
-        );
+        let local = contains(rules, "local_only", &name)
+            || contains(
+                rules,
+                "local_only",
+                entry.file_name().to_str().unwrap_or(""),
+            )
+            || matches(
+                r"^books/[a-z0-9]+(?:-[a-z0-9]+)*/films/\d{3}-[a-z0-9]+(?:-[a-z0-9]+)*/out$",
+                &name,
+            );
         let has_tracked = tracked
             .iter()
             .any(|n| n == &name || n.starts_with(&(name.clone() + "/")));
@@ -302,6 +304,7 @@ pub fn review_issues(root: &Path, mapping: &Value) -> Result<Vec<Issue>> {
 pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
     let rules = layer.rules()?;
     let (entries, roots, metadata) = machinery(root)?;
+    let local_paths = strings(&rules["local_only"])?;
     let selected = root.join("paper.json").exists();
     // The installed registry owns the standalone proof layout. Its presence is
     // not catalog selection, target admission or proof validation.
@@ -340,11 +343,66 @@ pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
             );
         }
     }
-    let found: Vec<_> = list(&root.join("books"))?
+    let books = safe(root, "books")?;
+    let found: Vec<_> = list(&books)?
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
         .collect();
-    if found
+    let examples = strings(&rules["reference_books"])?;
+    let references: Vec<_> = found
+        .iter()
+        .filter(|slug| slug.as_str() != selected_slug && examples.contains(slug))
+        .collect();
+    if !references.is_empty() {
+        let site_path = safe(root, "site.toml")?;
+        let site = if site_path.is_file() {
+            paper::config(&site_path)?
+        } else {
+            value!({})
+        };
+        let hide = &site["books"]["hide"];
+        let patterns = if hide.is_null() {
+            vec![]
+        } else {
+            strings(hide)?
+        };
+        let hides_example_prefix =
+            !selected_slug.starts_with("example-") && patterns.iter().any(|p| p == "example-*");
+        if selected
+            && patterns.iter().any(|pattern| {
+                !(examples.contains(pattern) && pattern != selected_slug
+                    || pattern == "example-*" && hides_example_prefix)
+            })
+        {
+            add(
+                "site.toml",
+                "zone 2 [books].hide must cover only reference books when they are present",
+            );
+        }
+        for slug in &references {
+            if !hides_example_prefix && !patterns.contains(slug) {
+                add(
+                    "site.toml",
+                    &format!("zone 2 reference book {slug} must be hidden by [books].hide"),
+                );
+            }
+            let path = books.join(slug);
+            if !fs::symlink_metadata(&path)?.is_dir()
+                || !fs::symlink_metadata(path.join("book.toml")).is_ok_and(|m| m.is_file())
+            {
+                add(
+                    &format!("books/{slug}"),
+                    "zone 2 reference book requires a directory and book.toml",
+                );
+            }
+        }
+    }
+    let paper_books: Vec<_> = found
+        .iter()
+        .filter(|slug| !references.contains(slug))
+        .cloned()
+        .collect();
+    if paper_books
         != if selected {
             vec![selected_slug.to_owned()]
         } else {
@@ -354,18 +412,18 @@ pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
         add(
             "books",
             &format!(
-                "zone 2 requires exactly {}; found {found:?}",
+                "zone 2 requires exactly {}; found {paper_books:?}",
                 if selected {
                     format!("one book, {selected_slug}")
                 } else {
-                    "zero books in an unfilled template".into()
+                    "zero paper books in an unfilled template".into()
                 }
             ),
         );
     }
     if selected {
         for name in strings(&rules["content"])? {
-            let path = root.join("books").join(selected_slug).join(&name);
+            let path = books.join(selected_slug).join(&name);
             if !(if name == "book.toml" {
                 path.is_file()
             } else {
@@ -493,11 +551,14 @@ pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
         }
         match parts[0] {
             "books" => {
-                if parts.len() > 1 && parts[1] != selected_slug {
-                    add(
-                        &name,
-                        "zone 2 forbids extra books, including hidden upstream examples",
-                    );
+                if parts.len() == 1 && !m.is_dir() {
+                    add(&name, "zone 2 requires books to be a directory");
+                }
+                if parts.len() > 1
+                    && parts[1] != selected_slug
+                    && !contains(&rules, "reference_books", parts[1])
+                {
+                    add(&name, "zone 2 forbids extra books");
                 } else if parts.len() > 2 && !contains(&rules, "content", parts[2]) {
                     add(
                         &name,
@@ -579,7 +640,13 @@ pub fn issues(layer: &Layer, root: &Path) -> Result<Vec<Issue>> {
             }
             _ if machine
                 || proof_directory
-                || (m.is_dir() && entries.iter().any(|n| n.starts_with(&(name.clone() + "/")))) =>
+                || (m.is_dir() && {
+                    let prefix = format!("{name}/");
+                    entries
+                        .iter()
+                        .chain(&local_paths)
+                        .any(|path| path.starts_with(&prefix))
+                }) =>
             {
                 ()
             }
@@ -675,6 +742,7 @@ pub fn tidy(
             && parts[0] == "books"
             && parts[1].starts_with("example-")
             && parts[1] != selected
+            && !contains(&rules, "reference_books", parts[1])
         {
             path = root.join("books").join(parts[1]);
         } else if name == "books"

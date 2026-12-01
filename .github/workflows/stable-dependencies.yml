@@ -1,0 +1,61 @@
+name: Stable upstream dependencies
+
+on:
+  schedule:
+    - cron: '14 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stable-upstream-dependencies
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository == 'the-omega-institute/trureturing-books-template' && github.ref_name == github.event.repository.default_branch
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [harness-template, harness-tools, publishing, verification, media, fonts, three]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        if: matrix.group == 'three'
+        with:
+          node-version: '22'
+      - name: Apply published releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GROUP: ${{ matrix.group }}
+        run: |
+          if [[ "$GROUP" == harness-template ]]; then
+            python3 tools/ci/harness_release.py
+          else
+            python3 tools/ci/tool_releases.py "$GROUP"
+          fi
+          ./tbook template manifest
+      - name: Open or update the dependency pull request
+        id: pr
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8
+        with:
+          token: ${{ secrets.BOT_TOKEN || github.token }}
+          branch: chore/stable-${{ matrix.group }}
+          title: 'build(deps): 更新 ${{ matrix.group }} 正式版'
+          commit-message: 'build(deps): 更新 ${{ matrix.group }} 正式版'
+          body: '同步上游正式发行的改动及模板文件清单。版本差异和校验结果见本 PR。'
+          delete-branch: true
+      - name: Merge after required checks pass
+        if: steps.pr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ secrets.BOT_TOKEN || github.token }}
+          PR: ${{ steps.pr.outputs.pull-request-number }}
+          HEAD_SHA: ${{ steps.pr.outputs.pull-request-head-sha }}
+        run: gh pr merge "$PR" --auto --merge --match-head-commit "$HEAD_SHA"

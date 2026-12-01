@@ -14,10 +14,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from . import paths
+from . import lean, paths
 
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 LANG_RE = re.compile(r"^[a-z]{2,3}(?:-[A-Za-z0-9]+)*$")
+DOI_RE = re.compile(r"^10\.\d{4,9}/[-._;()/:A-Z0-9]+$", re.I)
 PDF_VARIANTS = ("screen", "print", "academic")
 DEFAULT_PDF_VARIANTS = ("screen", "print")
 
@@ -61,6 +62,97 @@ def duplicates(items: list[str]) -> list[str]:
             out.append(item)
         seen.add(item)
     return out
+
+
+def _positive_book_limit(value: Any, where: str, key: str) -> int | None:
+    if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value <= 0):
+        raise ConfigError(f"{where}: book.{key} must be a positive integer")
+    return value
+
+
+def _nonnegative_book_limit(value: Any, where: str, key: str) -> int | None:
+    if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 0):
+        raise ConfigError(f"{where}: book.{key} must be a non-negative integer")
+    return value
+
+
+def page_line_limit(value: Any, where: str) -> int | None:
+    return _positive_book_limit(value, where, "max_page_lines")
+
+
+def normalize_doi(value: Any, where: str = "book.doi") -> str:
+    """Return a bare DOI, accepting the common DOI and Zenodo URL forms."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ConfigError(f"{where}: expected a DOI string")
+    doi = value.strip().strip("<>")
+    for prefix in ("https://doi.org/", "http://doi.org/", "https://dx.doi.org/", "http://dx.doi.org/",
+                   "https://zenodo.org/doi/", "http://zenodo.org/doi/"):
+        if doi.lower().startswith(prefix):
+            doi = doi[len(prefix):]
+            break
+    doi = doi.rstrip(".,;)")
+    if doi and not DOI_RE.fullmatch(doi):
+        raise ConfigError(f"{where}: invalid DOI {value!r}; use a bare DOI such as 10.5281/zenodo.12345678")
+    return doi
+
+
+def _metadata_doi(root: Path) -> str:
+    """Find a Zenodo DOI in repository metadata when ``book.doi`` is omitted.
+
+    This is deliberately local and deterministic: CI and offline builds never make a network request. A
+    book-level value always takes precedence; this fallback reads the standard Zenodo/Citation File formats
+    and an explicit Zenodo DOI link in the root README.
+    """
+    zenodo = root / ".zenodo.json"
+    if zenodo.is_file():
+        try:
+            data = json.loads(zenodo.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        if isinstance(data, dict):
+            for key in ("conceptdoi", "doi"):
+                try:
+                    found = normalize_doi(data.get(key), f"{zenodo.name}.{key}")
+                except ConfigError:
+                    found = ""
+                if found and "zenodo" in found.casefold():
+                    return found
+            related = data.get("related_identifiers", [])
+            for item in related if isinstance(related, list) else []:
+                if isinstance(item, dict):
+                    try:
+                        found = normalize_doi(item.get("identifier"), f"{zenodo.name}.related_identifiers")
+                    except ConfigError:
+                        found = ""
+                    if found and "zenodo" in found.casefold():
+                        return found
+    citation = root / "CITATION.cff"
+    if citation.is_file():
+        try:
+            text = citation.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        for match in re.finditer(r"(?im)^\s*doi\s*:\s*['\"]?([^\s'\"]+)", text):
+            try:
+                found = normalize_doi(match.group(1), f"{citation.name}.doi")
+            except ConfigError:
+                continue
+            if found and "zenodo" in found.casefold():
+                return found
+    readme = root / "README.md"
+    if readme.is_file():
+        try:
+            text = readme.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        for match in re.finditer(r"(?i)(?:https?://(?:doi\.org|zenodo\.org/doi)/)(10\.\d{4,9}/zenodo\.[^\s)<>\"']+)", text):
+            try:
+                return normalize_doi(match.group(1), f"{readme.name} Zenodo DOI")
+            except ConfigError:
+                continue
+    return ""
 
 
 # --------------------------------------------------------------------------- i18n
@@ -191,6 +283,20 @@ class Site:
     book_order: list[str]
     raw: dict[str, Any] = field(repr=False, default_factory=dict)
     book_hide: list[str] = field(default_factory=list)
+    pdf_release_only: bool = False
+    epub_release_only: bool = False
+    film_release_only: bool = False
+    trureturing_mode: str = "frozen-state"
+    trureturing_source_root: str = ""
+    nyx_assistant: bool = False
+
+    @property
+    def build_release_pdfs(self) -> bool:
+        return not self.pdf_release_only or os.environ.get("TBOOK_BUILD_RELEASE") == "1"
+
+    @property
+    def build_release_epubs(self) -> bool:
+        return not self.epub_release_only or os.environ.get("TBOOK_BUILD_RELEASE") == "1"
 
     @property
     def default_language(self) -> str:
@@ -243,6 +349,12 @@ def load_site() -> Site:
         raw = tomllib.load(fh)
     site = raw.get("site", {})
     tru = raw.get("trureturing", {})
+    if not isinstance(tru, dict):
+        raise ConfigError("site.toml: trureturing must be a table ([trureturing])")
+    try:
+        mode, source_root = lean.source_settings(tru)
+    except lean.LeanError as exc:
+        raise ConfigError(f"site.toml [trureturing]: {exc}") from exc
     repo = os.environ.get("TBOOK_REPO") or site.get("repo") or os.environ.get("GITHUB_REPOSITORY") or _git_remote_repo(paths.ROOT)
     base_url = os.environ.get("TBOOK_BASE_URL") or site.get("base_url") or pages_base_url(repo)
     if base_url and not base_url.endswith("/"):
@@ -256,6 +368,18 @@ def load_site() -> Site:
     books = raw.get("books", {})
     if not isinstance(books, dict):
         raise ConfigError("site.toml: books must be a table ([books])")
+    pdf_release_only = site.get("pdf_release_only", False)
+    if not isinstance(pdf_release_only, bool):
+        raise ConfigError("site.toml: site.pdf_release_only must be a boolean")
+    epub_release_only = site.get("epub_release_only", False)
+    if not isinstance(epub_release_only, bool):
+        raise ConfigError("site.toml: site.epub_release_only must be a boolean")
+    film_release_only = site.get("film_release_only", False)
+    if not isinstance(film_release_only, bool):
+        raise ConfigError("site.toml: site.film_release_only must be a boolean")
+    nyx_assistant = site.get("nyx_assistant", False)
+    if not isinstance(nyx_assistant, bool):
+        raise ConfigError("site.toml: site.nyx_assistant must be a boolean")
     return Site(
         root=paths.ROOT,
         repo=repo,
@@ -268,7 +392,18 @@ def load_site() -> Site:
         book_order=list(books.get("order", [])),
         raw=raw,
         book_hide=hide_patterns(books.get("hide")),
+        pdf_release_only=pdf_release_only,
+        epub_release_only=epub_release_only,
+        film_release_only=film_release_only,
+        nyx_assistant=nyx_assistant,
+        trureturing_mode=mode,
+        trureturing_source_root=source_root,
     )
+
+
+def site_mode() -> str:
+    """Mode for media validators that also run in standalone fixtures without site.toml."""
+    return load_site().trureturing_mode if paths.SITE_TOML.exists() else "frozen-state"
 
 
 def hide_patterns(value: Any) -> list[str]:
@@ -346,6 +481,7 @@ class Book:
     languages: list[str]
     code: str
     date: str
+    doi: str
     isbn: Localized
     outputs_html: bool
     outputs_pdf: list[str]
@@ -354,6 +490,13 @@ class Book:
     epub: dict[str, Any]
     raw: dict[str, Any] = field(repr=False, default_factory=dict)
     editions: list[Edition] = field(default_factory=list)
+    unnumbered: dict[str, str] = field(default_factory=dict)
+    max_page_lines: int | None = None
+    max_chapters: int | None = None
+    fold_enable: bool = True
+    fold_level: int = 1
+    max_chapter_depth: int | None = None
+    long_form_films: tuple[str, ...] = ()
 
     def edition(self, lang: str) -> Edition:
         for ed in self.editions:
@@ -426,6 +569,45 @@ def load_book(slug_or_dir: str | Path) -> Book:
     title = localized(meta.get("title"), f"{where} book.title")
     if not title:
         raise ConfigError(f"{where}: book.title is required")
+    html = raw.get("html", {})
+    if not isinstance(html, dict):
+        raise ConfigError(f"{where}: html must be a table")
+    fold = html.get("fold", {})
+    if not isinstance(fold, dict):
+        raise ConfigError(f"{where}: html.fold must be a table")
+    fold_enable = fold.get("enable", True)
+    fold_level = fold.get("level", 1)
+    if type(fold_enable) is not bool:
+        raise ConfigError(f"{where}: html.fold.enable must be true or false")
+    if type(fold_level) is not int or not 0 <= fold_level <= 255:
+        raise ConfigError(f"{where}: html.fold.level must be an integer from 0 to 255")
+    films = raw.get("films", {})
+    if not isinstance(films, dict):
+        raise ConfigError(f"{where}: films must be a table")
+    long_form = films.get("long_form", [])
+    if not isinstance(long_form, list) or any(
+        not isinstance(name, str) or not SLUG_RE.fullmatch(name) for name in long_form
+    ):
+        raise ConfigError(f"{where}: films.long_form must list film directory names (kebab-case)")
+    if repeated := duplicates(long_form):
+        raise ConfigError(f"{where}: films.long_form lists {repeated[0]!r} twice")
+    for name in long_form:
+        if not (bdir / "films" / name / "film.json").is_file():
+            raise ConfigError(f"{where}: films.long_form names an unknown film {name!r}")
+    numbering = raw.get("numbering", {})
+    if not isinstance(numbering, dict):
+        raise ConfigError(f"{where}: numbering must be a table")
+    unnumbered = numbering.get("unnumbered", {})
+    if not isinstance(unnumbered, dict):
+        raise ConfigError(f"{where}: numbering.unnumbered must map chapter paths to theorem prefixes")
+    for chapter, prefix in unnumbered.items():
+        if (not chapter.endswith(".md") or chapter.startswith("/") or "\\" in chapter
+                or any(p in ("", ".", "..") for p in chapter.split("/"))):
+            raise ConfigError(f"{where}: numbering.unnumbered path must stay inside the edition: {chapter!r}")
+        if not isinstance(prefix, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", prefix):
+            raise ConfigError(f"{where}: numbering.unnumbered[{chapter!r}] needs an ASCII letter-led theorem prefix")
+    if duplicates(list(unnumbered.values())):
+        raise ConfigError(f"{where}: numbering.unnumbered theorem prefixes must be distinct")
     book = Book(
         slug=slug,
         dir=bdir,
@@ -438,6 +620,7 @@ def load_book(slug_or_dir: str | Path) -> Book:
         languages=languages,
         code=str(meta.get("code", slug.upper().replace("-", "//", 1))),
         date=str(meta.get("date") or datetime.now(timezone.utc).date().isoformat()),
+        doi=normalize_doi(meta.get("doi"), f"{where} book.doi") or _metadata_doi(paths.ROOT),
         isbn=localized(meta.get("isbn"), f"{where} book.isbn"),
         outputs_html=bool(outputs.get("html", True)),
         outputs_pdf=list(pdf_variants),
@@ -445,6 +628,13 @@ def load_book(slug_or_dir: str | Path) -> Book:
         pdf=dict(raw.get("pdf", {})),
         epub=dict(raw.get("epub", {})),
         raw=raw,
+        fold_enable=fold_enable,
+        fold_level=fold_level,
+        unnumbered=dict(unnumbered),
+        long_form_films=tuple(long_form),
+        max_page_lines=page_line_limit(meta.get("max_page_lines"), where),
+        max_chapters=_positive_book_limit(meta.get("max_chapters"), where, "max_chapters"),
+        max_chapter_depth=_nonnegative_book_limit(meta.get("max_chapter_depth"), where, "max_chapter_depth"),
     )
     book.editions = [Edition(book, lang) for lang in languages]
     return book

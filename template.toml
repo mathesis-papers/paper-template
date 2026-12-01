@@ -4,7 +4,7 @@
 [template]
 name = "trureturing-books-template"
 repo = "the-omega-institute/trureturing-books-template"
-version = "0.8.2"
+version = "1.29.2"
 # 模板发布 tag 的格式（`v<version>`）。
 tag_prefix = "v"
 
@@ -19,6 +19,28 @@ paths = [
   "docs/",
   ".github/workflows/",
   ".github/actions/",
+  ".github/ISSUE_TEMPLATE/",
+  ".github/pull_request_template.md",
+  "CONTRIBUTING.md",
+  # 只同步 Harness 的发行文件，宿主绑定和运行状态属于各检出。
+  ".chrono-harness/FILEMAP.json",
+  ".chrono-harness/.gitignore",
+  ".chrono-harness/USAGE.md",
+  ".chrono-harness/check-template-host.sh",
+  ".chrono-harness/install-tools.sh",
+  ".chrono-harness/pr-policy.json",
+  ".chrono-harness/rules.json",
+  ".chrono-harness/setup.sh",
+  ".chrono-harness/template-answers.yml",
+  ".chrono-harness/upstream-version",
+  ".chrono-harness/verification/",
+  ".config/mise/conf.d/.gitignore",
+  ".config/mise/conf.d/books.toml",
+  ".config/mise/conf.d/chrono-harness.toml",
+  ".config/mise/conf.d/selected-chrono-harness.toml",
+  ".config/mise/conf.d/template-bootstrap.toml",
+  ".github/dependabot.yml",
+  ".github/roadmap.cjs",
   ".claude/",
   "CLAUDE.md",
   "AGENTS.md",
@@ -37,6 +59,7 @@ owned = [
   "site.toml",
   "trureturing.lock.json",
   "books/",
+  "static/",
   "i18n/",
   "PROJECT.md",
   "README.md",
@@ -44,6 +67,8 @@ owned = [
 ]
 # 托管路径中的例外：即使位于托管目录内，也属于下游。
 exclude = [
+  # 下游额外的 Issue 表单使用 local- 前缀。
+  ".github/ISSUE_TEMPLATE/local-",
   # 下游自己的 skill 放在 skills/local-<name>/（前缀匹配），模板更新不会触碰。
   "skills/local-",
   # 为模板层预留的命名空间；每层只拥有与其名称对应的前缀。

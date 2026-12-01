@@ -7,6 +7,7 @@ Both outputs share one staging directory, ``build/stage/<slug>/<lang>/pandoc/``:
                      path relative to the book directory
     _theme/…         copies of theme/typst/*, theme/generated/tokens.typ and derived code themes
     meta.json        book/edition metadata read by theme/typst/book.typ
+    stage.json       relative staging metadata used when restoring the shared staging cache
     main.typ         Pandoc's Typst output (PDF)
     cover.png        the EPUB cover (1600×2560, tbook.cover.render_cover)
     epub/…           EPUB-only inputs: stylesheet, metadata, colophon; pandoc.epub before post-processing
@@ -62,6 +63,7 @@ from ``book.date``).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import posixpath
@@ -75,7 +77,7 @@ import unicodedata
 import uuid
 import zipfile
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote, unquote
@@ -202,6 +204,8 @@ def run_pandoc(args: list[str], *, cwd: Path, env: dict | None = None) -> str:
              if ln.strip() and not any(p.search(ln) for p in _PANDOC_NOISE) and not ln.startswith("  ")]
     if proc.returncode != 0:
         raise PandocError(f"pandoc failed ({proc.returncode}) in {paths.rel(cwd)}:\n{proc.stderr.strip()}")
+    if "--mathml" in args and "[WARNING] Could not convert TeX math" in proc.stderr:
+        raise PandocError(f"MathML conversion failed in {paths.rel(cwd)}:\n{proc.stderr.strip()}")
     for ln in lines:
         print(f"  pandoc: {ln}", file=sys.stderr)
     return proc.stdout
@@ -284,6 +288,29 @@ def _families(dirs: list[Path]) -> set[str]:
     return _FAMILIES[key]
 
 
+def _fontsource_ttf(src: Path, dst: Path) -> None:
+    """Reuse a conversion only while both its WOFF source and TTF bytes still match."""
+    data = src.read_bytes()
+    provenance = dst.with_suffix(".ttf.json")
+    source_hash = hashlib.sha256(data).hexdigest()
+    try:
+        record = json.loads(provenance.read_text(encoding="utf-8"))
+        if record == {"schema": 1, "woff_sha256": source_hash,
+                      "ttf_sha256": hashlib.sha256(dst.read_bytes()).hexdigest()}:
+            return
+    except (OSError, ValueError):
+        pass
+    font = _woff_to_sfnt(data)
+    record = {"schema": 1, "woff_sha256": source_hash, "ttf_sha256": hashlib.sha256(font).hexdigest()}
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".fontsource-", dir=dst.parent) as tmp:
+        converted, stamp = Path(tmp) / "font", Path(tmp) / "provenance"
+        converted.write_bytes(font)
+        stamp.write_text(json.dumps(record), encoding="utf-8")
+        converted.replace(dst)
+        stamp.replace(provenance)
+
+
 def font_dirs() -> list[Path]:
     """Font directories handed to Typst: .cache/fonts, theme/typst/fonts, fontsource fallbacks."""
     dirs = [d for d in (FONT_CACHE, THEME_FONTS) if d.is_dir()]
@@ -296,16 +323,16 @@ def font_dirs() -> list[Path]:
         for w in weights:
             src = fs_root / pkg / "files" / f"{pkg}-latin-{w}-normal.woff"
             dst = FONTSOURCE_CACHE / f"{stem}-{w}.ttf"
-            if dst.exists():
-                use_fallback = True
-                continue
             if not src.exists():
+                use_fallback = use_fallback or dst.is_file()  # retain fonts for offline use without npm
                 continue
             try:
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                dst.write_bytes(_woff_to_sfnt(src.read_bytes()))
+                _fontsource_ttf(src, dst)
                 use_fallback = True
-            except (OSError, ValueError, zlib.error) as exc:
+            except (OSError, ValueError, struct.error, zlib.error) as exc:
+                # A failed current source must not leave an older font for Typst or EPUB to pick up.
+                dst.unlink(missing_ok=True)
+                dst.with_suffix(".ttf.json").unlink(missing_ok=True)
                 print(f"  fonts: cannot convert {src.name}: {exc}", file=sys.stderr)
     return dirs + ([FONTSOURCE_CACHE] if use_fallback else [])
 
@@ -382,7 +409,7 @@ _MARK = 0xE000  # private-use placeholders for a heading's formulas and footnote
 _ATTR_BLOCK_RE = re.compile(r"\{([^{}\n]*)\}")
 _ATTR_ID_RE = re.compile(r"(?:^|\s)#([^\s{}#.=\"']+)")
 # An id in raw HTML (``<a id="x">``), which tools/filters/tr-book.lua also counts as a link target.
-_HTML_ID_RE = re.compile(r'<[A-Za-z][^<>]*?\sid="([^"]+)"')
+_HTML_ID_RE = re.compile(r"""<[A-Za-z][^<>]*?\sid\s*=\s*(?P<quote>["'])(?P<id>[^"']+)(?P=quote)""")
 # Files a Pandoc image can embed (a reference definition to anything else is a plain link).
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")
 # What a written destination percent-encodes, as tbook.render does: a fragment (whitespace,
@@ -558,12 +585,11 @@ def contained_headings(md: str) -> list[Heading]:
 
 
 def with_heading_id(line: str, hid: str) -> str:
-    """``line``, a heading after block-quote or list markers (:func:`contained_headings`), with
-    the id ``hid`` unless it has one."""
+    """Set the export id of a heading after block-quote or list markers."""
     line = line.expandtabs(4)
     stack, pos = _containers(line)
     h = parse_heading(line[pos:]) if stack else None
-    if not h or (h[2] and h[2].id):
+    if not h:
         return line
     attrs = h[2] or mdscan.Attrs()
     attrs.id = hid
@@ -1007,9 +1033,10 @@ def explicit_ids(md: str) -> set[str]:
 
 @dataclass
 class HeadingIds:
-    """Ids given to the headings without one, and the fragments that reach them."""
+    """Ids assigned or changed during export, and the chapter fragments that reach them."""
 
     by_line: dict[str, dict[int, str]] = field(default_factory=dict)  # chapter → line → id
+    raw_ids: dict[str, dict[str, str]] = field(default_factory=dict)  # chapter → old id → export id
     # chapter → fragment → id: every fragment the chapter's page has (heading slugs, explicit and HTML ids)
     anchors: dict[str, dict[str, str]] = field(default_factory=dict)
 
@@ -1024,14 +1051,28 @@ def _heading_math(heads: list[Heading], render_math) -> dict[tuple[str, bool], s
     return dict(zip(items, shown)) if shown is not None else {}
 
 
+def _export_id(base: str, chapter_id: str, used: set[str]) -> str:
+    return _unique(base if base not in used else f"{chapter_id}--{_safe_id(base)}", used)
+
+
+def _raw_ids(md: str) -> list[str]:
+    lines = md.split("\n")
+    scan = mdscan.scan_blocks(lines)
+    ids = []
+    for line, hidden, carry in zip(lines, scan.hidden, scan.carry):
+        if hidden or "id" not in line or "<" not in line:
+            continue
+        ids.extend(m["id"] for m in mdscan.find_outside_code(_HTML_ID_RE, mdscan.close_comments(line, carry)))
+    return ids
+
+
 def assign_heading_ids(chapters: list[tuple[str, str]], chapter_ids: dict[str, str],
                        taken: set[str], *, render_math=None) -> HeadingIds:
-    """Give every heading without an explicit id one that is unique in the whole book.
+    """Allocate export ids for chapter headings and raw HTML anchors in the flattened book.
 
     ``chapters`` is ``(path, rendered Markdown)`` in book order; ``taken`` holds the ids
-    already in use (environments, chapters, parts…) and receives the new ones. A heading
-    keeps its mdBook slug when no other chapter uses it, otherwise it becomes
-    ``<chapter id>--<slug>``. ``anchors`` resolves a fragment within its chapter as the
+    already in use (environments, chapters, parts…) and receives the new ones. An id
+    that is already in use gets a chapter prefix. ``anchors`` resolves a fragment within its chapter as the
     chapter's HTML page does (its own explicit ids first, then mdBook's automatic heading
     ids, then Pandoc's, then ids in raw HTML), so ``other.md#summary`` reaches the "Summary"
     of ``other.md``, not the first in the book. Headings in block quotes and list items
@@ -1048,15 +1089,29 @@ def assign_heading_ids(chapters: list[tuple[str, str]], chapter_ids: dict[str, s
         flat = normalize_setext(md)
         top = find_headings(flat)
         parsed.append((posixpath.normpath(path), md, top, sorted(top + contained_headings(flat), key=lambda h: h.index)))
-    for _, _, _, heads in parsed:
-        taken |= {h.attrs.id for h in heads if h.attrs and h.attrs.id}
-    math = _heading_math([h for *_, heads in parsed for h in heads if not (h.attrs and h.attrs.id)], render_math)
     out = HeadingIds()
     for path, md, top, heads in parsed:
         cid = chapter_ids[path]
-        own = explicit_ids(md)
-        notes = footnote_numbers(md)
+        title = next((h for h in top if h.level == 1), None)
         lines = out.by_line.setdefault(path, {})
+        anchors = out.anchors[path] = {frag: frag for frag in explicit_ids(md)}
+        for h in heads:
+            if h.attrs and h.attrs.id:
+                frag = h.attrs.id
+                new = cid if h is title else _export_id(frag, cid, taken)
+                anchors[frag] = new
+                if new != frag:
+                    lines[h.index] = new
+    # Reserve authored anchors before automatic slugs, even in later chapters.
+    raw = {}
+    for path, md, _, _ in parsed:
+        raw[path] = {frag: _export_id(frag, chapter_ids[path], taken) for frag in dict.fromkeys(_raw_ids(md))}
+        out.raw_ids[path] = {frag: new for frag, new in raw[path].items() if new != frag}
+    math = _heading_math([h for *_, heads in parsed for h in heads if not (h.attrs and h.attrs.id)], render_math)
+    for path, md, top, heads in parsed:
+        cid = chapter_ids[path]
+        notes = footnote_numbers(md)
+        lines = out.by_line[path]
         # Automatic ids of this chapter, each tool de-duplicating its own as it does.
         mdbook_ids: set[str] = set()
         pandoc_ids: set[str] = set()
@@ -1073,17 +1128,16 @@ def assign_heading_ids(chapters: list[tuple[str, str]], chapter_ids: dict[str, s
                 new = cid  # restructure_chapter gives the chapter title its id
             else:
                 base = _safe_id(mdbook or gfm)
-                new = _unique(base if base not in taken else f"{cid}--{base}", taken)
+                new = _export_id(base, cid, taken)
                 lines[h.index] = new
             reach.append((mdbook, new))
             reach_pandoc.append((gfm, new))
-        anchors = out.anchors.setdefault(path, {})
-        anchors.update((frag, frag) for frag in sorted(own))
+        anchors = out.anchors[path]
         for frag, new in reach + reach_pandoc:
-            if frag and frag not in own:
+            if frag:
                 anchors.setdefault(frag, new)
-        for frag in _HTML_ID_RE.findall(md):
-            anchors.setdefault(frag, frag)
+        for frag, new in raw[path].items():
+            anchors.setdefault(frag, new)
     return out
 
 
@@ -1202,11 +1256,13 @@ class _Linker:
 
 def restructure_chapter(md: str, *, chapter_path: str, depth: int, chapter_id: str, title: str,
                         classes: list[str], kv: dict[str, str], linker: _Linker | None,
-                        heading_ids: dict[int, str] | None = None) -> str:
+                        heading_ids: dict[int, str] | None = None,
+                        raw_ids: dict[str, str] | None = None) -> str:
     """Shift headings by ``depth``, decorate the chapter title heading, rewrite links.
 
     ``heading_ids`` maps line numbers (of the setext-normalized text) to the ids that
-    :func:`assign_heading_ids` gave headings without one. A heading right under a line of
+    :func:`assign_heading_ids` assigned. ``raw_ids`` maps raw anchors to their export names.
+    A heading right under a line of
     text gets a blank line before it: mdBook reads it as a heading there, Pandoc
     (``blank_before_header``) would read the line, ``{#id}`` included, as paragraph text.
     So do a ``:::`` div opener (the HTML edition gets HTML that ends the paragraph; Pandoc
@@ -1224,6 +1280,14 @@ def restructure_chapter(md: str, *, chapter_path: str, depth: int, chapter_id: s
         if mask[i]:
             out.append(line)
             continue
+        if raw_ids and "id" in line and "<" in line:
+            def rename(m: re.Match) -> str:
+                tag = m[0]
+                a, b = m.start("id") - m.start(), m.end("id") - m.start()
+                return tag[:a] + raw_ids.get(m["id"], m["id"]) + tag[b:]
+
+            line = mdscan.map_closed(lambda s: mdscan.sub_outside_code(_HTML_ID_RE, rename, s),
+                                     line, scan.carry[i])
         h = parse_heading(line)
         if h:
             level, text, attrs = h
@@ -1231,11 +1295,11 @@ def restructure_chapter(md: str, *, chapter_path: str, depth: int, chapter_id: s
                 text = linker.rewrite_line(text, chapter_path)
             if not title_done and level == 1:
                 attrs = attrs or mdscan.Attrs()
-                attrs.id = attrs.id or chapter_id
+                attrs.id = chapter_id
                 attrs.classes = [*classes, *[c for c in attrs.classes if c not in classes]]
                 attrs.kv = {**kv, **attrs.kv}
                 title_done = True
-            elif heading_ids and i in heading_ids and not (attrs and attrs.id):
+            elif heading_ids and i in heading_ids:
                 attrs = attrs or mdscan.Attrs()
                 attrs.id = heading_ids[i]
             if out and out[-1].strip():
@@ -1268,6 +1332,8 @@ def _kicker(model: EditionModel, chapter, book: config.Book) -> str:
     if model.summary is None:
         return ""
     prefix = chapter_prefix(model.summary, chapter)
+    if chapter.unnumbered_prefix:
+        return book.code
     if chapter.section == "numbered":
         return f"§ {int(prefix):02d}" if prefix.isdigit() else f"§ {prefix}"
     if chapter.section == "suffix":
@@ -1277,6 +1343,41 @@ def _kicker(model: EditionModel, chapter, book: config.Book) -> str:
 
 def stage_dir_for(book: config.Book, edition: config.Edition) -> Path:
     return paths.BUILD / "stage" / book.slug / edition.lang / "pandoc"
+
+
+def publication_stage(site: config.Site, book: config.Book, edition: config.Edition,
+                      model: EditionModel | None, lock: lean.Lock | None, *, out_dir: Path | None = None) -> Stage:
+    """Restore or prepare the variant-independent Markdown, media and metadata of an edition.
+
+    Only the source stage is stored: compiler outputs, the cover and EPUB work files are added by
+    their own build steps afterwards. Restoring it gives every consumer the same clean input tree.
+    """
+    from . import buildcache
+
+    out_dir = Path(out_dir) if out_dir else stage_dir_for(book, edition)
+    built: list[Stage] = []
+
+    def prepare() -> None:
+        if out_dir.exists():
+            shutil.rmtree(out_dir)
+        result = stage(site, book, edition, model, lock, out_dir=out_dir)
+        metadata = {"chapters": [asdict(c) for c in result.chapters], "files": result.files,
+                    "warnings": result.warnings, "formal_count": result.formal_count,
+                    "open_count": result.open_count, "meta": result.meta}
+        (out_dir / "stage.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
+                                            encoding="utf-8")
+        built.append(result)
+
+    unit = buildcache.pandoc_unit(site, book, edition.lang, out_dir, lock=lock, model=model)
+    buildcache.run(unit, prepare, repo=site.repo or None)
+    if built:
+        return built[0]
+    metadata = json.loads((out_dir / "stage.json").read_text(encoding="utf-8"))
+    result = Stage(dir=out_dir, book_md=out_dir / "book.md",
+                   chapters=[StagedChapter(**c) for c in metadata.pop("chapters")], **metadata)
+    for warning in result.warnings:
+        print(f"  warning: {warning}", file=sys.stderr)
+    return result
 
 
 def stage(site: config.Site, book: config.Book, edition: config.Edition, model: EditionModel | None,
@@ -1306,8 +1407,9 @@ def stage(site: config.Site, book: config.Book, edition: config.Edition, model: 
     for doc, md in rendered:
         heads = [h for h in find_headings(normalize_setext(md)) if h.level == 1]
         cid = heads[0].attrs.id if heads and heads[0].attrs and heads[0].attrs.id else ""
-        if not cid:
-            base = cid = chapter_slug(doc.chapter.path)
+        base = cid or chapter_slug(doc.chapter.path)
+        cid = base
+        if cid in taken:
             n = 2
             while cid in taken:
                 cid, n = f"{base}-{n}", n + 1
@@ -1344,7 +1446,7 @@ def stage(site: config.Site, book: config.Book, edition: config.Edition, model: 
                 pieces.append(format_heading(1, ch.part, attrs) + "\n")
             prev_part = ch.part
         cid = chapter_ids[posixpath.normpath(ch.path)]
-        classes = ["tr-chapter"] + ([] if ch.section == "numbered" else ["unnumbered"])
+        classes = ["tr-chapter"] + ([] if ch.numbered else ["unnumbered"])
         kv = {"tr-section": ch.section, "tr-depth": str(ch.depth), "tr-kicker": _kicker(model, ch, book) if ch.depth == 0 else ""}
         if ch.depth == 0 and ch.section == "prefix":
             kv["epub:type"] = "preface"
@@ -1353,7 +1455,7 @@ def stage(site: config.Site, book: config.Book, edition: config.Edition, model: 
         path = posixpath.normpath(ch.path)
         pieces.append(restructure_chapter(scope_footnotes(md, cid), chapter_path=ch.path, depth=ch.depth,
                                           chapter_id=cid, title=ch.title_md or ch.title, classes=classes, kv=kv, linker=linker,
-                                          heading_ids=heading_ids.by_line.get(path)))
+                                          heading_ids=heading_ids.by_line.get(path), raw_ids=heading_ids.raw_ids.get(path)))
         heads = [h for h in find_headings(pieces[-1]) if h.attrs and h.attrs.id == cid]
         result.chapters.append(StagedChapter(path=ch.path, id=cid, section=ch.section, depth=ch.depth,
                                              title=heads[0].text if heads else ch.title))
@@ -1505,6 +1607,13 @@ def book_meta(site: config.Site, book: config.Book, edition: config.Edition, mod
         date = {"year": 1970, "month": 1, "day": 1, "iso": book.date}
     online = site.book_url(book.slug, lang) + "/" if site.base_url else ""
     s = lambda key: config.s(lang, key)  # noqa: E731
+    repo = lock.repo if lock else site.trureturing_repo
+    repo_name = repo.rsplit("/", 1)[-1]
+    source_mode = lock is not None and lock.mode == "lean-source"
+    verified = t(lang, "pdf.no_formal")
+    if formal:
+        verified = (t(lang, "pdf.verified_statement_source", n=formal, repo=repo_name) if source_mode
+                    else t(lang, "pdf.verified_statement", n=formal).replace("trureturing", repo_name))
     return {
         "schema": "trureturing-books.pdf-meta.v1",
         "slug": book.slug,
@@ -1519,6 +1628,8 @@ def book_meta(site: config.Site, book: config.Book, edition: config.Edition, mod
         "code": book.code,
         "version": book.version,
         "date": date,
+        "doi": book.doi,
+        "doi_url": f"https://doi.org/{book.doi}" if book.doi else "",
         "license": book.license,
         "isbn": edition_isbn(book, edition),
         "identifier": edition_identifier(book, edition),
@@ -1531,7 +1642,7 @@ def book_meta(site: config.Site, book: config.Book, edition: config.Edition, mod
         "formal_count": formal,
         "open_count": opens,
         "trureturing": {
-            "repo": lock.repo if lock else site.trureturing_repo,
+            "repo": repo if repo == "the-omega-institute/trureturing" else repo_name,
             "commit": lock.commit if lock else "",
             "short": lock.commit[:12] if lock else "",
             "url": lock.tree_url if lock else "",
@@ -1553,6 +1664,7 @@ def book_meta(site: config.Site, book: config.Book, edition: config.Edition, mod
             "authors": t(lang, "pdf.authors"),
             "license": t(lang, "pdf.license"),
             "isbn": t(lang, "pdf.isbn"),
+            "doi": t(lang, "pdf.doi"),
             "publisher": t(lang, "pdf.publisher"),
             "edition": t(lang, "pdf.edition"),
             "variant_screen": t(lang, "pdf.variant_screen"),
@@ -1562,11 +1674,11 @@ def book_meta(site: config.Site, book: config.Book, edition: config.Edition, mod
             "typeset_value": t(lang, "pdf.typeset_value"),
             "source": t(lang, "pdf.source"),
             "online": t(lang, "pdf.online"),
-            "verified_statement": t(lang, "pdf.verified_statement", n=formal) if formal else t(lang, "pdf.no_formal"),
+            "verified_statement": verified,
             "open_statement": t(lang, "pdf.open_statement", n=opens) if opens else "",
             "series": t(lang, "cover.series"),
-            "stamp_caption": t(lang, "cover.stamp_caption"),
-            "pinned_short": t(lang, "cover.pinned"),
+            "stamp_caption": t(lang, "cover.stamp_caption_source" if source_mode else "cover.stamp_caption"),
+            "pinned_short": t(lang, "cover.pinned_source" if source_mode else "cover.pinned"),
         },
     }
 
@@ -1609,14 +1721,25 @@ def _filters() -> list[str]:
 def typst_source(site, book, edition, model, lock, staged: Stage | None = None,
                  stage_dir: Path | None = None) -> Stage:
     """Stage the edition and convert book.md to main.typ (variant-independent)."""
-    staged = staged or stage(site, book, edition, model, lock, out_dir=stage_dir)
-    run_pandoc([
-        "book.md", "--from", READER, "--to", "typst",
-        "--template", str((staged.dir / "_theme" / "typst" / "pandoc-template.typst")),
-        "--output", "main.typ", "--wrap", "preserve",
-        "--metadata", f"lang={edition.bcp47}",
-        *_filter_meta(edition.lang), *_filters(),
-    ], cwd=staged.dir, env={"SOURCE_DATE_EPOCH": str(source_date_epoch(book))})
+    from . import buildcache
+
+    shared = staged is None
+    staged = staged or publication_stage(site, book, edition, model, lock, out_dir=stage_dir)
+
+    def convert() -> None:
+        run_pandoc([
+            "book.md", "--from", READER, "--to", "typst",
+            "--template", str((staged.dir / "_theme" / "typst" / "pandoc-template.typst")),
+            "--output", "main.typ", "--wrap", "preserve",
+            "--metadata", f"lang={edition.bcp47}",
+            *_filter_meta(edition.lang), *_filters(),
+        ], cwd=staged.dir, env={"SOURCE_DATE_EPOCH": str(source_date_epoch(book))})
+
+    if shared:
+        unit = buildcache.typst_unit(site, book, edition.lang, staged.dir / "main.typ", lock=lock, model=model)
+        buildcache.run(unit, convert, repo=site.repo or None)
+    else:
+        convert()
     return staged
 
 
@@ -1663,20 +1786,6 @@ def compile_typst(main: Path, out_path: Path, *, root: Path, fmt: str = "pdf", p
     return out_path
 
 
-def _compact_pdf(path: Path) -> Path:
-    """Pack PDF objects and Flate streams without resampling or re-encoding images."""
-    import pikepdf
-
-    with tempfile.TemporaryDirectory(prefix=".tbook-pdf-", dir=path.parent) as tmp:
-        compact = Path(tmp) / path.name
-        with pikepdf.open(path) as pdf:
-            pdf.save(compact, object_stream_mode=pikepdf.ObjectStreamMode.generate,
-                     compress_streams=True, recompress_flate=True, deterministic_id=True)
-        if compact.stat().st_size < path.stat().st_size:
-            compact.replace(path)
-    return path
-
-
 def build_pdf(site, book, edition, model, lock, variant: str, out_path: Path, *,
               stage_dir: Path | None = None) -> Path:
     """Build ``out_path`` (PDF: ``screen`` (dark), ``print`` (light), or ``academic`` (scholarly layout)).
@@ -1689,7 +1798,7 @@ def build_pdf(site, book, edition, model, lock, variant: str, out_path: Path, *,
     result = compile_typst(staged.dir / "main.typ", Path(out_path), root=staged.dir,
                          sys_inputs={"tr-variant": variant}, timestamp=source_date_epoch(book) or None,
                          pdf_tags=bool(book.pdf.get("academic_tags", False)) if variant == "academic" else True)
-    return _compact_pdf(result) if variant == "academic" else result
+    return result
 
 
 # --------------------------------------------------------------------------- EPUB
@@ -1786,6 +1895,8 @@ def stage_epub(site, book, edition, model, lock, staged: Stage) -> dict:
 
     isbn = meta["isbn"]
     identifier = [{"scheme": "ISBN-13", "text": re.sub(r"[^0-9Xx]", "", isbn)}] if isbn else [{"text": meta["identifier"]}]
+    if meta["doi"]:
+        identifier.append({"scheme": "DOI", "text": meta["doi"]})
     title = [{"type": "main", "text": meta["title"]}]
     if meta["subtitle"]:
         title.append({"type": "subtitle", "text": meta["subtitle"]})
@@ -1823,6 +1934,8 @@ def epub_colophon(meta: dict) -> str:
         rows.append((s["license"], meta["license"]))
     if meta["isbn"]:
         rows.append((s["isbn"], meta["isbn"]))
+    if meta["doi"]:
+        rows.append((s["doi"], f"[{meta['doi']}]({meta['doi_url']})"))
     if meta["publisher"]:
         rows.append((s["publisher"], meta["publisher"]))
     tru = meta["trureturing"]
@@ -1855,6 +1968,26 @@ def display_options_xml(specified_fonts: bool) -> str:
 
 _XHTML_TITLE_RE = re.compile(rb"<title>[^<]*\.xhtml</title>")
 _H1_RE = re.compile(rb"<h1[^>]*>(.*?)</h1>", re.S)
+_EPUB_MATH_RE = re.compile(rb'<math\b[^>]*>.*?</math>', re.S)
+_EPUB_TABLE_RE = re.compile(rb'<table\b[^>]*>|</table>')
+
+
+def _epub_scroll_containers(xhtml: bytes) -> bytes:
+    """Contain unbreakable native mathematics and tables without rewriting their content.
+
+    Pandoc writes unprefixed MathML and XHTML tables. Insert HTML containers around
+    those elements, retaining their original bytes, namespaces, ids and links.
+    """
+    def math(m: re.Match) -> bytes:
+        kind = b"block" if b'display="block"' in m.group(0).split(b">", 1)[0] else b"inline"
+        return b'<span class="tr-math-scroll tr-math-' + kind + b'">' + m.group(0) + b'</span>'
+
+    def table(m: re.Match) -> bytes:
+        if m.group(0) == b"</table>":
+            return m.group(0) + b"</div>"
+        return b'<div class="tr-table-scroll" tabindex="0">' + m.group(0)
+
+    return _EPUB_TABLE_RE.sub(table, _EPUB_MATH_RE.sub(math, xhtml))
 
 
 def _page_title(xhtml: bytes, fallback: str) -> bytes:
@@ -1911,7 +2044,7 @@ def finalize_epub(src: Path, dst: Path, *, specified_fonts: bool, epoch: int, ti
         data = {n: zin.read(n) for n in names}
     for n in names:
         if n.endswith(".xhtml"):
-            data[n] = _page_title(data[n], title)
+            data[n] = _epub_scroll_containers(_page_title(data[n], title))
     rootfile = _ROOTFILE_RE.search(data.get("META-INF/container.xml", b""))
     opf_name = rootfile.group(1).decode("utf-8") if rootfile else next((n for n in names if n.endswith(".opf")), "")
     if opf_name in data:
@@ -1974,7 +2107,7 @@ def build_epub(site, book, edition, model, lock, out_path: Path, *, stage_dir: P
     ``stage_dir`` overrides build/stage/<slug>/<lang>/pandoc/ (tests).
     """
     out_path = Path(out_path)
-    staged = stage(site, book, edition, model, lock, out_dir=stage_dir)
+    staged = publication_stage(site, book, edition, model, lock, out_dir=stage_dir)
     extra = stage_epub(site, book, edition, model, lock, staged)
     epoch = source_date_epoch(book)
     raw = staged.dir / "epub" / "pandoc.epub"
@@ -1984,7 +2117,7 @@ def build_epub(site, book, edition, model, lock, out_path: Path, *, stage_dir: P
         "--epub-cover-image", str(Path(extra["cover"]).relative_to(staged.dir)),
         "--css", "epub/book.css", "--metadata-file", "epub/metadata.json", "--syntax-highlighting", "none",
         "--resource-path", ".", "--wrap", "none",
-        *_filter_meta(edition.lang), *_filters(),
+        *_filter_meta(edition.lang), *_filters(), "--lua-filter", str(FILTERS / "epub-math.lua"),
     ]
     for font in extra["fonts"]:
         args += ["--epub-embed-font", str(font)]

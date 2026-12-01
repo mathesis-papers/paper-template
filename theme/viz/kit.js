@@ -6,7 +6,8 @@
      kit.v3                       vector algebra on [x, y, z]: add sub scale dot cross len unit lerp rot slerp sph
      kit.painter(draw, [els])     coalesced redraw: paint() asks for one frame; repaints on resize, fonts and language
      kit.flush()                  finish running transitions and draw every painter now (browser suites use it instead of waiting)
-     kit.ready()                  a promise: resolves once the work the page waits for (three.js for kit.solid) is in
+     kit.ready()                  a promise: resolves once the work the page waits for (three.js for kit.solid, and
+                                  inside a book whether its stage is on screen) is in
      kit.tween(ms, step, done)    eased 0 → 1 animation (one jump under prefers-reduced-motion); returns { cancel }
      kit.stage3(el, opts)         a 3D scene on a 2D canvas: orbit camera (drag, wheel, pinch), depth-cued lines, sphere,
                                   arcs, arrows, polygons, DOM labels, picking on the unit sphere
@@ -64,13 +65,15 @@
   };
 
   /* ---------- redraw and animation ---------- */
-  /** paint() requests one frame; paint.now() draws synchronously. Repaints on resize, loaded fonts and language. */
+  /** paint() requests one frame; paint.now() draws synchronously. Both finish fitting the HUD after the draw changes
+      its text. Repaints on resize, loaded fonts and language. */
   const painters = [];
   function painter(draw, watch) {
     let queued = false;
-    const run = (t) => { if (!queued) return; queued = false; draw(t); };
+    const render = (t) => { draw(t); TRV.hudFit(); };
+    const run = (t) => { if (!queued) return; queued = false; render(t); };
     const paint = () => { if (!queued) { queued = true; requestAnimationFrame(run); } };
-    paint.now = () => { queued = false; draw(performance.now()); };
+    paint.now = () => { queued = false; render(performance.now()); };
     painters.push(paint);
     window.addEventListener('resize', paint);
     TRV.onLang(paint);
@@ -83,7 +86,8 @@
       deliver the frame that ends it long after its nominal duration. */
   const tweens = new Set();
   function flush() { [...tweens].forEach((finish) => finish()); painters.forEach((p) => p.now()); }
-  /** Work the page is waiting for before its first true frame (kit.solid registers the loading of three.js):
+  /** Work the page is waiting for before its first true frame (kit.solid registers the loading of three.js and,
+      inside a book, the first verdict of whether its stage is on screen):
       kit.ready() resolves once all of it is in; the suites' settle() waits for it before calling flush(). */
   const waits = [];
   const pending = (promise) => { waits.push(promise); return promise; };
@@ -351,7 +355,23 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (o.clear !== false) ctx.clearRect(0, 0, W, H);
     const pad = o.pad || [38, 12, 10, 22], pl = pad[0], pr = pad[1], pt = pad[2], pb = pad[3];
-    const iw = Math.max(1, W - pl - pr), ih = Math.max(1, H - pt - pb);
+    const iw = Math.max(1, W - pl - pr), rawIh = H - pt - pb;
+    /* A chart owns the height its caller requested. Keep a safe one-pixel drawing box for the first frame while the
+       stage grows to the declared budget, but expose the real allocation and never treat that fallback as readable.
+       The default is two 10px label rows plus a 4px breathing gap; denser pages may request a larger minimum. */
+    const minHeight = o.minHeight == null ? 24 : Math.max(0, Number(o.minHeight));
+    const stage = cv.closest && cv.closest('.stage');
+    /* A cited figure has a fixed stage-plus-tour frame; its HUD minimum is part of that frame's grid allocation, while
+       a chart's extra panel budget belongs to the page and must be satisfied by its own layout. */
+    if (stage && !TRV.still && !TRV.figure) {
+      /* The stage owns its border-box while the canvas reports only its content box. Include that
+         owner-level overhead so the declared chart height survives the stage border. */
+      const stageOverhead = Math.max(0, stage.getBoundingClientRect().height - cv.clientHeight);
+      const need = Math.max(0, pt + pb + minHeight + stageOverhead);
+      const old = parseFloat(stage.style.getPropertyValue('--plot-min-height')) || 0;
+      if (need > old + 0.5) stage.style.setProperty('--plot-min-height', `${Math.ceil(need)}px`);
+    }
+    const ih = Math.max(1, rawIh);
     const fx = o.logX ? Math.log10 : (v) => v, fy = o.logY ? Math.log10 : (v) => v;
     let a0 = fx(o.x[0]), a1 = fx(o.x[1]), b0 = fy(o.y[0]), b1 = fy(o.y[1]);
     if (o.equal) {
@@ -361,7 +381,9 @@
     const X = (v) => pl + (fx(v) - a0) / (a1 - a0) * iw, Y = (v) => pt + ih - (fy(v) - b0) / (b1 - b0) * ih;
     const inv = (f) => (o[f] ? (u) => Math.pow(10, u) : (u) => u);
     const g = {
-      ctx, W, H, X, Y, pl, pr, pt, pb, iw, ih,
+      ctx, W, H, X, Y, pl, pr, pt, pb, iw, ih, rawIh, minHeight,
+      /** Whether the caller's requested chart box currently has its declared readable height. */
+      drawable: rawIh >= minHeight,
       x0: inv('logX')(a0), x1: inv('logX')(a1), y0: inv('logY')(b0), y1: inv('logY')(b1),
       /** Screen pixel → data value (for pointer picking). */
       invX: (px) => inv('logX')(a0 + (px - pl) / iw * (a1 - a0)),
@@ -591,7 +613,7 @@
       if (tour) {
         const list = ids(), k = list.indexOf(api.current), b = k >= 0 ? el.querySelector(`[data-preset="${api.current}"]`) : null;
         const name = b ? [...b.querySelectorAll('.cn')].map((c) => `<span class="${c.classList.contains('en') ? 'en' : 'zh'}">${c.innerHTML}</span>`).join('') : '';
-        tour.querySelector('.what').innerHTML = `<b>${k >= 0 ? `${k + 1} / ${list.length} · ${name}` : TRV.L('自由探索', 'Free play')}</b>${text}`;
+        tour.querySelector('.what').innerHTML = `<b>${k >= 0 ? `${k + 1} / ${list.length} · ${name}` : TRV.L('自由探索', 'Free play')}</b><span class="tour-note">${text}</span>`;
       }
     }
     api.mark = (id) => { api.current = id || null; el.querySelectorAll('[data-preset]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.preset === api.current))); note(); };
@@ -680,8 +702,8 @@
    Surfaces, glass shells, polyhedra and tubes take a key and keep their buffers from frame to frame; lines, arrows,
    beads, rings and fans are made for one frame. Inside a book (TRV.embed) the WebGL context is made only once the stage
    is on screen and is given back after a short rest (the frame stays on the page's 2D canvas as a picture); a touch or
-   a new frame takes it back. sc.ready resolves once the core is in; kit.ready() waits for every stage, and the suites'
-   settle() waits for kit.ready(). */
+   a new frame takes it back. sc.ready resolves once the core is in; kit.ready() waits for every stage (inside a book
+   also for its first verdict of whether it is on screen), and the suites' settle() waits for kit.ready(). */
 (function () {
   'use strict';
   const TRV = window.TRV;
@@ -789,9 +811,15 @@
       return overlay;
     };
     if (TRV.embed && window.IntersectionObserver) {
+      // The first frame waits for the first verdict, and rendering updates deliver it: a busy machine can hold them
+      // back until after three.js is in, so kit.ready() waits for the verdict as well as for the core.
+      let judged = null;
+      const verdict = new Promise((resolve) => { judged = resolve; });
+      if (kit.pending) kit.pending(verdict);
       new IntersectionObserver((entries) => {
         const seen = entries[entries.length - 1].isIntersecting;
         if (seen && !onScreen) { onScreen = true; if (o.onChange) o.onChange(); } else if (!seen && onScreen) { onScreen = false; park(); }
+        judged();
       }).observe(el);
     }
 

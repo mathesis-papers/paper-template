@@ -63,6 +63,7 @@
   parbreak()
   [#S.version #meta.version]
   if meta.license != "" { [ · #meta.license] }
+  if meta.doi != "" { [ · #link(meta.doi_url, text(font: f-mono, size: 7.5pt, meta.doi))] }
   if meta.trureturing.commit != "" {
     [ · #S.pinned_at: #link(meta.trureturing.url, text(font: f-mono, size: 7.5pt, meta.trureturing.short))]
   }
@@ -86,7 +87,7 @@
 }
 
 #let tr-env(kind: "", status: "", label: "", number: "", ref: "", title: none,
-  badge: "", badge-url: "", lean: (), id: "", body) = {
+  badge: "", badge-url: "", axiom-free: false, lean: (), id: "", body) = {
   block(width: 100%, above: 1.15em, below: 1em, breakable: true, {
     set par(first-line-indent: 0pt)
     block(below: 0.4em, sticky: true, {
@@ -94,8 +95,14 @@
       if title != none { text([#S.title_open#title#S.title_close]) }
       if badge != "" {
         h(0.7em)
-        let mark = box(text(size: 7pt,
-          fill: if status == "lean" { tr-paper.ok } else if status == "open" { tr-paper.warn } else if status == "written-proof" { tr-paper.violet } else { secondary }, badge))
+        let mark-colour = if axiom-free { tr-paper.axiom-free } else if status == "lean" {
+          tr-paper.ok
+        } else if status == "open" {
+          tr-paper.warn
+        } else if status == "written-proof" {
+          tr-paper.violet
+        } else { secondary }
+        let mark = box(text(size: 7pt, fill: mark-colour, badge))
         if status == "lean" and badge-url != "" { link(badge-url, mark) } else { mark }
       }
     })
@@ -160,23 +167,6 @@
   set math.mat(column-gap: 1em)
   show math.equation.where(block: true): set block(above: 0.8em, below: 0.8em)
   show math.equation.where(block: true): it => layout(size => fit-width(it, size.width))
-  // Give the paragraph the fitted box width before it chooses line breaks.
-  // Pandoc supplies stable identities; a precise selector avoids a quadratic width lookup.
-  show math.equation.where(block: false): equation => if not equation.has("label") { equation } else { context {
-    let loc = equation.location()
-    let width-label = label("tr-academic-inline-measure-" + str(equation.label))
-    let entry = query(width-label).find(item => item.value.loc == loc)
-    let width = if entry == none { none } else { entry.value.width }
-    if width != none and measure(equation).width > width { linebreak(justify: false) }
-    box(width: if width == none { auto } else { width }, layout(size => {
-      // Closing punctuation cannot break away from a formula. Reserve its width
-      // so a nearly full-line expression does not overflow with its suffix.
-      let container = if entry == none { size.width } else { calc.max(size.width, entry.value.container) }
-      let target = calc.min(measure(equation).width, calc.max(1pt, container - (1em).to-absolute()))
-      [#metadata((loc: loc, width: target, container: container))#width-label]
-      fit-width(equation, target)
-    }))
-  } }
   show link: set text(fill: ink)
   set footnote.entry(separator: line(length: 25%, stroke: 0.4pt + rule), gap: 0.5em, indent: 0em)
   show footnote.entry: set text(size: 8pt)

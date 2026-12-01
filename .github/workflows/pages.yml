@@ -1,22 +1,32 @@
-# Build every book (HTML, PDF, EPUB, visualizations, films, slides) and deploy _site/ to GitHub Pages
+# Build every book and deploy _site/ to GitHub Pages
 # (managed by the template).
 #
 # One-time setup: Settings → Pages → Build and deployment → Source: GitHub Actions.
 # Until then the probe job warns and the site is built but not deployed.
 #
 # Build cache (docs/PUBLISHING.md §5): a unit whose inputs did not change is restored, from the Actions
-# cache that earlier runs of this workflow saved or else from the newest published releases, instead of
-# being built again. This is the only workflow that saves the Actions cache (on the default branch), and
-# the group "pages" runs it one at a time, so two runs never render the same film for the same entry.
+# cache and published releases. One publisher holds the group through deployment; GitHub
+# keeps the latest pending update while the current publication completes.
 name: Pages
+run-name: ${{ format('Pages · {0}', github.sha) }}
 
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '34 * * * *'
+    - cron: '17 5 * * *'
   workflow_dispatch:
+    inputs:
+      selection_mode:
+        description: auto selects affected site inputs; full forces complete assembly
+        type: choice
+        options: [auto, full]
+        default: auto
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: pages
@@ -26,44 +36,223 @@ env:
   PYTHONUNBUFFERED: '1'
 
 jobs:
+  plan:
+    name: Plan affected work
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+      pages: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      trureturing_sha: ${{ steps.lock.outputs.sha }}
+      site: ${{ steps.plan.outputs.site }}
+      publish: ${{ steps.plan.outputs.publish }}
+      films: ${{ steps.plan.outputs.films }}
+      film_matrix: ${{ steps.plan.outputs.film_matrix }}
+      release_catalog: ${{ steps.share-catalog.outputs.artifact-id }}
+    steps:
+      - name: Check out the tested tree and complete history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Restore the GitHub Release catalog
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/cache/restore@v6
+        with:
+          path: .cache/github-release-catalog
+          key: pages-release-catalog-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: pages-release-catalog-v2-
+      - name: Record the restored catalog digest
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        id: release-catalog
+        run: echo "digest=${{ hashFiles('.cache/github-release-catalog/*.json') }}" >> "$GITHUB_OUTPUT"
+      - name: Compare this queued commit with the live site
+        id: eligible
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_SCHEDULE: ${{ github.event.schedule }}
+          TRURETURING_TOKEN: ${{ secrets.TRURETURING_TOKEN }}
+          TBOOK_RELEASE_CACHE: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && '.cache/github-release-catalog' || '' }}
+          TBOOK_STAGE_RELEASE_CATALOG: '1'
+        run: PYTHONPATH=tools python3 -m ci.pages_schedule
+      - name: Resolve the trureturing branch
+        if: steps.eligible.outputs.publish == 'true'
+        id: lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRURETURING_TOKEN: ${{ secrets.TRURETURING_TOKEN }}
+        run: |
+          sha="$(./tbook resolve-lock --branch-head)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Select before installing or downloading caches
+        if: steps.eligible.outputs.publish == 'true'
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REFRESH_SHA: ${{ github.event_name == 'schedule' && github.sha || '' }}
+          CI_WORKFLOW_REF: ${{ github.workflow_ref }}
+          SELECTION_MODE: ${{ inputs.selection_mode || 'auto' }}
+          TBOOK_PAGES_LIVE_SHA: ${{ steps.eligible.outputs.live_sha }}
+          TBOOK_TRURETURING_SHA: ${{ steps.lock.outputs.sha }}
+        run: python3 tools/ci/plan.py --workflow pages
+
+      - name: Prepare one catalog for the site and its film shards
+        if: steps.plan.outputs.site == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        id: prepare-catalog
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TBOOK_RELEASE_CACHE: .cache/github-release-catalog
+        run: PYTHONPATH=tools python3 -m tbook.releases
+      - name: Save the GitHub Release catalog
+        if: >-
+          !cancelled() &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          hashFiles('.cache/github-release-catalog/*.json') != '' &&
+          hashFiles('.cache/github-release-catalog/*.json') != steps.release-catalog.outputs.digest
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: .cache/github-release-catalog
+          key: pages-release-catalog-v2-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Share the prepared catalog
+        if: steps.prepare-catalog.outcome == 'success'
+        id: share-catalog
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-pages-release-catalog-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pages-release-catalog/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  admit:
+    name: Reserve a Pages publication slot
+    needs: plan
+    if: needs.plan.outputs.site == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    permissions:
+      contents: read
+      deployments: write
+    outputs:
+      attempt: ${{ steps.slot.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Apply the rolling hourly limit
+        id: slot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PYTHONPATH=tools python3 -m ci.pages_rate
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
   probe:
+    needs: plan
+    if: needs.plan.outputs.site == 'true'
     name: Is GitHub Pages enabled?
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 65
     permissions:
+      contents: read
       pages: read
     outputs:
       enabled: ${{ steps.pages.outputs.enabled }}
+      base_url: ${{ steps.pages.outputs.base_url }}
     steps:
+      - uses: actions/checkout@v7
       - name: Query the Pages configuration
         id: pages
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if build_type="$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq '.build_type' 2>/dev/null)"; then
-            if [ "$build_type" = "workflow" ]; then
-              echo "enabled=true" >> "$GITHUB_OUTPUT"
-              echo "GitHub Pages is enabled with source: GitHub Actions."
-              exit 0
-            fi
-            msg="GitHub Pages publishes from a branch (build_type: ${build_type:-unknown}). Set Settings → Pages → Source: GitHub Actions, then re-run this workflow."
-          else
-            msg="GitHub Pages is not enabled for this repository. Enable it in Settings → Pages → Source: GitHub Actions, then re-run this workflow."
-          fi
-          echo "enabled=false" >> "$GITHUB_OUTPUT"
-          echo "::warning title=GitHub Pages not deployed::$msg"
-          {
-            echo "### GitHub Pages not deployed"
-            echo
-            echo "$msg"
-            echo
-            echo "The site is still built (job **Build the site**) so that problems surface early."
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: PYTHONPATH=tools python3 -m ci.pages_schedule --probe
+
+  films:
+    name: Prepare publication films (${{ matrix.shard }})
+    needs: [plan, admit, probe]
+    if: needs.plan.outputs.films == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.film_matrix) }}
+    permissions:
+      contents: read
+      actions: read
+    env:
+      TBOOK_TRURETURING_SHA: ${{ needs.plan.outputs.trureturing_sha }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+      - uses: ./.github/actions/resolve-lock
+        env:
+          TRURETURING_TOKEN: ${{ secrets.TRURETURING_TOKEN }}
+      - name: Set up film tools
+        uses: ./.github/actions/setup
+        with:
+          browsers: 'true'
+          films: 'true'
+          fonts: 'false'
+          mdbook: 'false'
+      - name: Restore completed CI inputs
+        uses: ./.github/actions/build-cache
+        with:
+          mode: restore
+          scope: films
+          pages-url: ${{ needs.probe.outputs.base_url }}
+      - name: Snapshot prior entries
+        run: python3 tools/ci/cache_store.py snapshot "$RUNNER_TEMP/before.json"
+      - &shared-release-catalog
+        name: Restore the shared Release catalog
+        if: needs.plan.outputs.release_catalog != ''
+        id: shared-catalog
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.plan.outputs.release_catalog }}
+          path: .cache/github-release-catalog
+      - &fallback-release-catalog
+        name: Restore the last cached Release catalog
+        if: >-
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          steps.shared-catalog.outcome != 'success'
+        continue-on-error: true
+        uses: actions/cache/restore@v6
+        with:
+          path: .cache/github-release-catalog
+          key: pages-release-catalog-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: pages-release-catalog-v2-
+      - name: Build selected film shard
+        env:
+          TBOOK_CACHE_REMOTE: '1'
+          GITHUB_TOKEN: ${{ github.token }}
+          TBOOK_RELEASE_CACHE: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && '.cache/github-release-catalog' || '' }}
+          TBOOK_RELEASE_CACHE_SHARED: ${{ steps.shared-catalog.outcome == 'success' && '1' || '0' }}
+          FILMS_JSON: ${{ toJSON(matrix.items) }}
+        run: python3 tools/ci/films.py --selection-env FILMS_JSON
+      - name: Export selected complete film entries
+        env:
+          FILMS_JSON: ${{ toJSON(matrix.items) }}
+        run: python3 tools/ci/cache_store.py export --baseline "$RUNNER_TEMP/before.json" --out "$RUNNER_TEMP/film-entries" --include-films-env FILMS_JSON
+      - name: Share prepared films
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-pages-films-${{ github.run_attempt }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/film-entries
+          include-hidden-files: true
+          compression-level: 0
+          if-no-files-found: warn
+          retention-days: 1
 
   build:
+    outputs:
+      attempt: ${{ steps.attempt.outputs.number }}
     name: Build the site
-    needs: probe
+    needs: [plan, admit, probe, films]
+    if: always() && !cancelled() && needs.admit.result == 'success' && needs.probe.result == 'success' && (needs.films.result == 'success' || needs.films.result == 'skipped') && needs.plan.outputs.site == 'true'
     runs-on: ubuntu-24.04
     # Rendering a film that no cache holds takes long (frames, narration, encoding). The build step has a
     # shorter limit of its own: a step that runs out of time fails, while a job that does is cancelled and
@@ -71,12 +260,25 @@ jobs:
     timeout-minutes: 240
     permissions:
       contents: read
-      # actions/configure-pages reads the Pages configuration (GET /repos/{owner}/{repo}/pages), which
-      # private and internal repositories refuse without this scope.
-      pages: read
+      actions: read
+      deployments: write
+    env:
+      TBOOK_TRURETURING_SHA: ${{ needs.plan.outputs.trureturing_sha }}
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ needs.admit.outputs.attempt != github.run_attempt && '0' || '1' }}
+      - name: Reserve a slot for a retried build
+        if: needs.admit.outputs.attempt != github.run_attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: PYTHONPATH=tools python3 -m ci.pages_rate --retry
+      - id: attempt
+        run: echo "number=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/resolve-lock
+        env:
+          TRURETURING_TOKEN: ${{ secrets.TRURETURING_TOKEN }}
 
       - name: Set up the toolchain
         uses: ./.github/actions/setup
@@ -90,22 +292,29 @@ jobs:
         # Only on the default branch: a run dispatched on another branch could restore what that branch's
         # code saved (docs/VERIFICATION.md §2).
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: .cache/trureturing
           key: trureturing-state-${{ hashFiles('trureturing.lock.json') }}
           restore-keys: trureturing-state-
 
-      - name: Configure Pages
-        id: pages
-        if: needs.probe.outputs.enabled == 'true'
-        uses: actions/configure-pages@v6
-
       - name: Restore the build cache (and use the Pages URL)
         uses: ./.github/actions/build-cache
         with:
           mode: restore
-          pages-url: ${{ steps.pages.outputs.base_url }}
+          film-baseline: 'true'
+          pages-url: ${{ needs.probe.outputs.base_url }}
+
+      - name: Download prepared film entries
+        if: needs.plan.outputs.films == 'true'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: tbook-pages-films-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/prepared-film-shards
+      - name: Import verified film entries
+        if: needs.plan.outputs.films == 'true'
+        run: python3 tools/ci/cache_store.py merge --prefer-imported "$RUNNER_TEMP"/prepared-film-shards/*
 
       - name: Check
         env:
@@ -116,6 +325,9 @@ jobs:
           TRURETURING_TOKEN: ${{ secrets.TRURETURING_TOKEN }}
         run: ./tbook check
 
+      - *shared-release-catalog
+      - *fallback-release-catalog
+
       - name: Build everything
         id: build
         # Below the job's limit, so that the save below still runs: what was built is kept, and a re-run
@@ -124,6 +336,8 @@ jobs:
         env:
           # Units missing from the Actions cache are looked up in the newest published releases.
           TBOOK_CACHE_REMOTE: '1'
+          TBOOK_RELEASE_CACHE: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && '.cache/github-release-catalog' || '' }}
+          TBOOK_RELEASE_CACHE_SHARED: ${{ steps.shared-catalog.outcome == 'success' && '1' || '0' }}
           GITHUB_TOKEN: ${{ github.token }}
           # The site never goes out without a film: one that cannot be rendered fails the build.
           TBOOK_FILMS: require
@@ -141,14 +355,54 @@ jobs:
         if: needs.probe.outputs.enabled == 'true'
         uses: actions/upload-pages-artifact@v5
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: _site
 
-      - name: Publish the build store for pull requests
+      - name: Publish the complete build store
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: tbook-build-store
+          overwrite: true
           path: .cache/artifacts
+          include-hidden-files: true
+          compression-level: 1
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Save reusable visualization images
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        continue-on-error: true
+        uses: ./.github/actions/build-cache/save-media
+        with:
+          target: viz-stills
+
+      - name: Publish reusable visualization images
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-image-store
+          overwrite: true
+          path: .cache/artifacts/viz-stills
+          include-hidden-files: true
+          compression-level: 0
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Save reusable film entries
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: ./.github/actions/build-cache/save-media
+        with:
+          target: films
+
+      - name: Publish reusable films for pull requests
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-film-store
+          overwrite: true
+          path: .cache/artifacts/films
           include-hidden-files: true
           compression-level: 0
           if-no-files-found: warn
@@ -156,25 +410,78 @@ jobs:
 
       - name: Upload the site as a workflow artifact
         if: needs.probe.outputs.enabled != 'true'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: site
+          overwrite: true
           path: _site
           retention-days: 7
 
   deploy:
     name: Deploy
-    needs: [probe, build]
-    if: needs.probe.outputs.enabled == 'true'
+    needs: [plan, probe, build]
+    # A skipped optional film job must not propagate through the successful build.
+    if: "!cancelled() && needs.build.result == 'success' && needs.plan.outputs.site == 'true' && needs.probe.outputs.enabled == 'true'"
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 80
     permissions:
+      contents: read
+      deployments: write
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Check out the publication guard for a retry
+        if: github.run_attempt > 1
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Recheck the live revision and the reservation before deploying a retry
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: PYTHONPATH=tools python3 -m ci.pages_rate --retry
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ needs.build.outputs.attempt }}
+
+  coverage:
+    name: Confirm deployment coverage
+    needs: [plan, probe, films, build, deploy]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.plan != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+      - name: Require planned assembly and deployment
+        env:
+          PAGES_ENABLED: ${{ needs.probe.outputs.enabled }}
+        # Keep the full needs fanout in the runner's script/file, never its environment.
+        run: |
+          cat <<'TBOOK_NEEDS_JSON' > "$RUNNER_TEMP/ci-needs.json"
+          ${{ toJSON(needs) }}
+          TBOOK_NEEDS_JSON
+          python3 tools/ci/plan.py --workflow pages --verify --needs-file "$RUNNER_TEMP/ci-needs.json"
+      - name: Record successful deployment coverage
+        if: needs.plan.outputs.publish == 'true' && (needs.plan.outputs.site != 'true' || needs.probe.outputs.enabled == 'true')
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-coverage-pages
+          path: coverage/pages.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+      - name: Record successful film responsibility coverage
+        if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.site == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-coverage-films
+          path: coverage/films.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true

@@ -36,6 +36,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -43,12 +44,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
-from . import config, paths
+from . import config, paths, releases
 
 SCHEMA = "trureturing-books.build-cache.v1"
 MANIFEST = "build-cache.json"  # the release asset that lists the release's cache entries
@@ -56,7 +57,7 @@ ENTRY = "entry.json"
 VERSION = "2"  # part of every key: bump it to rebuild everything once
 KEEP = 2  # entries kept per unit in the local store
 REMOTE_RELEASES = 5  # newest published releases with a build-cache.json searched for an entry
-TARGETS = ("html", "pdf", "epub", "slides", "films")
+TARGETS = ("html", "pandoc", "typst", "pdf", "epub", "slides", "films", "viz-stills", "covers")
 TIMEOUT = 300  # seconds per HTTP request
 MAX_JSON = 32 << 20  # bytes: a release list or build-cache.json larger than this is refused
 MAX_ASSET = 8 << 30  # bytes: upper bound for an asset whose size is not declared
@@ -68,6 +69,7 @@ SKIP_DIRS = frozenset({".git", "__pycache__", "node_modules", ".slidev", ".vite"
                        "build", "_site"})
 _KEY_RE = re.compile(r"[0-9a-f]{64}")
 _REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+_DEFAULT_LOCK = object()
 
 
 class MissingOutput(FileNotFoundError):
@@ -93,6 +95,7 @@ def _say(msg: str) -> None:
 def _clear_memos() -> None:
     """Forget what this process memoized (git listings, digests, tool versions, release indexes)."""
     _DIGESTS.clear()
+    _MODEL_KEYS.clear()
     _git_files.cache_clear()
     _git_ignored.cache_clear()
     tool_version.cache_clear()
@@ -102,6 +105,7 @@ def _clear_memos() -> None:
 # --------------------------------------------------------------------------- inputs and keys
 
 _DIGESTS: dict[tuple[str, int, int, int, int], str] = {}
+_MODEL_KEYS: dict[tuple[str, str, str], str] = {}
 
 
 def _sha256_file(path: Path) -> str:
@@ -297,16 +301,53 @@ def _python() -> str:
 
 
 def site_inputs(site: config.Site) -> Inputs:
-    """What every HTML, PDF and EPUB unit depends on: the tool and theme code (not the film pipeline in
-    theme/film/, which only films use), site settings, the lock file, the pinned packages, the site's
-    address (links and paths are built from it)."""
+    """Common edition inputs, including unclassified downstream theme resources."""
+    renderer_dirs = ("beamer", "epub", "film", "generated", "mdbook", "site", "slides", "typst", "viz")
     return (Inputs()
-            .files(paths.TOOLS / "tbook", paths.TOOLS / "filters", paths.TOOLS / "node", paths.THEME,
+            .files(paths.TOOLS / "tbook", paths.TOOLS / "node", paths.TOOLS / "figkit", paths.THEME,
                    paths.I18N_LOCAL, paths.SITE_TOML, paths.LOCK_FILE, paths.ROOT / "requirements.txt",
-                   paths.ROOT / "package-lock.json", exclude=("/theme/film/",))
+                   paths.ROOT / "package-lock.json", exclude=tuple(f"/theme/{d}/" for d in renderer_dirs))
             .text("base_url", site.base_url or "")
             .text("repo", site.repo or "")
             .text("python", _python()))
+
+
+def viz_harness_file(local: str) -> bool:
+    """Known harness files; other files under viz/tests may be input data for generators."""
+    return (local in ("viz/tests/dependencies.json", "viz/tests/execution-parts.json") or
+            re.fullmatch(r"viz/tests/[^/]+\.test\.mjs", local) is not None)
+
+
+def book_viz_test_reader(name: str, languages: Iterable[str], read: Callable[[], str], *, slides=False) -> bool:
+    """Whether a book source may consume its visualization test files."""
+    area = name.split("/", 1)[0]
+    suffix = Path(name).suffix
+    if slides:
+        if area == "slides" and suffix in {".js", ".mjs", ".cjs", ".ts", ".vue", ".sty", ".cls"}:
+            return True  # Local slide extensions can resolve imports or read files dynamically.
+        may_link = area == "slides" and suffix in {".md", ".tex", ".toml", ".css", ".html"}
+    else:
+        may_link = (area in languages and suffix == ".md") or name == "viz/visualizations.json"
+    if area == "figures" and suffix == ".py":
+        return bool(re.search(r"\btests\b", read(), re.IGNORECASE))
+    return may_link and bool(re.search(r"\btests/", urllib.parse.unquote(read()), re.IGNORECASE))
+
+
+def _book_inputs(book: config.Book, *, slides=False) -> Inputs:
+    """Keep the owning book's inputs, omitting the test tree unless a publication can read it."""
+    prefix = _item_label(book.dir) + "/"
+    files = _files_under(book.dir)
+    custom = getattr(book, "raw", {}).get("derived", {}).get("command") is not None
+    if not custom and any(viz_harness_file(label.removeprefix(prefix)) for _, label in files):
+        for path, _ in files:
+            root = book.dir if path.is_relative_to(book.dir) else book.dir.resolve()
+            name = path.relative_to(root).as_posix()
+            if book_viz_test_reader(name, getattr(book, "languages", ()),
+                                    lambda: path.read_text(encoding="utf-8"), slides=slides):
+                custom = True
+                break
+    parts = [(label, file_digest(path)) for path, label in files if custom or not viz_harness_file(label.removeprefix(prefix))]
+    return Inputs(parts or [(_item_label(book.dir), "missing")])
 
 
 # --------------------------------------------------------------------------- units
@@ -318,6 +359,8 @@ class Unit:
     name: str  # "<slug>/<lang>", "<slug>/<lang>/<variant>", "<slug>", "<slug>/<film id>"
     inputs: Inputs
     outputs: list[Path]  # the files and directories the build writes, under the repository root
+    relocatable: bool = False  # source intermediates contain only relative links and can move between stages
+    required: bool = True  # final deliverables must be present for a complete cache export
 
     @property
     def key(self) -> str:
@@ -335,11 +378,16 @@ class Unit:
         return store_root().joinpath(*parts, key or self.key)
 
 
-def html_unit(site: config.Site, book: config.Book, lang: str, out_dir: Path) -> Unit:
+def html_unit(site: config.Site, book: config.Book, lang: str, out_dir: Path, *,
+              lock: Any = _DEFAULT_LOCK, model: Any = None) -> Unit:
     from . import doctor
 
-    inputs = site_inputs(site).files(book.dir).text("mdbook", tool_version(doctor.mdbook_path() or ""))
-    return Unit("html", f"{book.slug}/{lang}", inputs.text("node", node_version()), [Path(out_dir)])
+    inputs = (site_inputs(site).add(_book_inputs(book))
+              .files(paths.THEME / "mdbook", paths.GENERATED / "tokens.css")
+              .text("mdbook", tool_version(doctor.mdbook_path() or ""))
+              .text("node", node_version()))
+    _publication_snapshot_inputs(inputs, book, lang, lock, model)
+    return Unit("html", f"{book.slug}/{lang}", inputs, [Path(out_dir)])
 
 
 def _fonts() -> Inputs:
@@ -353,7 +401,7 @@ def _fonts() -> Inputs:
         families = sorted(pandoc._families(dirs))
     except Exception:  # noqa: BLE001 - no typst: the build fails on its own
         families = []
-    return Inputs().files(pandoc.FONT_CACHE).text("font families", families)
+    return Inputs().files(pandoc.FONT_CACHE, pandoc.THEME_FONTS).text("font families", families)
 
 
 def _pandoc_version() -> str:
@@ -370,10 +418,91 @@ def _dated(inputs: Inputs) -> Inputs:
     return inputs.text("SOURCE_DATE_EPOCH", os.environ.get("SOURCE_DATE_EPOCH", ""))
 
 
-def pdf_unit(site: config.Site, book: config.Book, lang: str, variant: str, out_file: Path) -> Unit:
-    inputs = site_inputs(site).files(book.dir).add(_fonts())
-    inputs.text("pandoc", _pandoc_version()).text("typst", series(package_version("typst"))).text("node", node_version())
+def pdf_unit(site: config.Site, book: config.Book, lang: str, variant: str, out_file: Path, *,
+             lock: Any = _DEFAULT_LOCK, model: Any = None) -> Unit:
+    source = typst_unit(site, book, lang, Path(out_file), lock=lock, model=model)
+    inputs = Inputs().text("typst source", source.key).add(_staged_typst_theme()).add(_fonts())
+    inputs.text("typst", series(package_version("typst")))
     return Unit("pdf", f"{book.slug}/{lang}/{variant}", _dated(inputs), [Path(out_file)])
+
+
+def _publication_model_key(book: config.Book, lang: str, model: Any, inputs_key: str) -> str:
+    """Fingerprint the parsed input actually supplied to staging; memoize disk-parsed models only."""
+    from . import model as models
+
+    memo_key = (str(book.dir), lang, inputs_key)
+    if model is None and memo_key in _MODEL_KEYS:
+        return _MODEL_KEYS[memo_key]
+    supplied = model is not None
+    model = model if supplied else models.load_edition(book.edition(lang))
+
+    def chapter(ch):
+        return {k: v for k, v in vars(ch).items() if k != "children"}
+
+    def env(e):
+        return {"kind": e.kind, "id": e.id, "title": e.title, "lean": e.lean, "number": e.number,
+                "line": e.line, "attrs": asdict(e.attrs), "chapter": chapter(e.chapter),
+                "div": asdict(e.div) if e.div else None}
+
+    data = {"summary": ([chapter(c) for c in model.summary.chapters] if model.summary else None),
+            "chapters": [{"chapter": chapter(doc.chapter), "path": _item_label(doc.path), "text": doc.text,
+                          "blocks": [asdict(b) for b in doc.blocks], "envs": [env(e) for e in doc.envs],
+                          "media": [env(e) for e in doc.media], "refs": doc.refs, "lean_links": doc.lean_links}
+                         for doc in model.chapters],
+            "envs": {key: env(e) for key, e in model.envs.items()}}
+    key = hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    if not supplied:
+        _MODEL_KEYS[memo_key] = key
+    return key
+
+
+def _publication_snapshot_inputs(inputs: Inputs, book: config.Book, lang: str, lock: Any, model: Any) -> None:
+    """Hash the lock and manuscript being rendered, or read the current ones for cache discovery."""
+    from . import lean
+
+    if lock is _DEFAULT_LOCK:
+        lock = lean.Lock.load()
+    inputs.text("resolved lock", asdict(lock) if lock is not None else None)
+    inputs.text("publication model", _publication_model_key(book, lang, model, inputs.key()))
+
+
+def _pandoc_inputs(site: config.Site, book: config.Book, lang: str, lock: Any, model: Any) -> Inputs:
+    """Inputs to the staged manuscript, media and metadata read by both converters."""
+    # Static visualizations use images captured from the visualization theme.
+    inputs = (site_inputs(site).add(_book_inputs(book))
+              .files(paths.THEME / "viz", paths.GENERATED / "tokens.css").text("node", node_version()))
+    inputs.text("book settings", {k: v for k, v in vars(book).items() if k not in ("dir", "editions", "raw")})
+    inputs.text("book raw metadata", json.dumps(book.raw, sort_keys=True, ensure_ascii=False, default=str))
+    inputs.text("site metadata", [site.title, site.trureturing_repo, site.trureturing_branch])
+    _publication_snapshot_inputs(inputs, book, lang, lock, model)
+    return _dated(inputs)
+
+
+def is_staged_typst_asset(path: Path) -> bool:
+    """File types copied from the top level of theme/typst by pandoc._stage_theme."""
+    return path.suffix in {".typ", ".typst", ".tmTheme", ".svg", ".png"}
+
+
+def _staged_typst_theme() -> Inputs:
+    typst = paths.THEME / "typst"
+    files = sorted(p for p in typst.iterdir() if p.is_file() and is_staged_typst_asset(p)) if typst.is_dir() else []
+    return Inputs().files(paths.GENERATED / "tokens.typ", *files)
+
+
+def pandoc_unit(site: config.Site, book: config.Book, lang: str, out_dir: Path, *,
+                lock: Any = _DEFAULT_LOCK, model: Any = None) -> Unit:
+    """Cache the shared staging directory, including the Typst assets it copies."""
+    inputs = _pandoc_inputs(site, book, lang, lock, model).add(_staged_typst_theme())
+    return Unit("pandoc", f"{book.slug}/{lang}", inputs, [Path(out_dir)], relocatable=True, required=False)
+
+
+def typst_unit(site: config.Site, book: config.Book, lang: str, out_file: Path, *,
+               lock: Any = _DEFAULT_LOCK, model: Any = None) -> Unit:
+    """Pandoc's Typst source, converted once per edition and shared by all PDF variants."""
+    inputs = (_pandoc_inputs(site, book, lang, lock, model)
+              .files(paths.THEME / "typst" / "pandoc-template.typst", paths.TOOLS / "filters"))
+    inputs.text("pandoc", _pandoc_version())
+    return Unit("typst", f"{book.slug}/{lang}", inputs, [Path(out_file)], relocatable=True, required=False)
 
 
 def _epubcheck_mode() -> str:
@@ -395,11 +524,15 @@ def _epubcheck_mode() -> str:
     return mode
 
 
-def epub_unit(site: config.Site, book: config.Book, lang: str, out_file: Path) -> Unit:
-    inputs = site_inputs(site).files(book.dir).add(_fonts())
-    inputs.text("pandoc", _pandoc_version()).text("typst", series(package_version("typst"))).text("node", node_version())
+def epub_unit(site: config.Site, book: config.Book, lang: str, out_file: Path, *,
+              lock: Any = _DEFAULT_LOCK, model: Any = None) -> Unit:
+    inputs = (_pandoc_inputs(site, book, lang, lock, model)
+              .files(paths.THEME / "epub" / "book.css", paths.THEME / "typst" / "cover.typ",
+                     paths.GENERATED / "tokens.typ", paths.TOOLS / "filters")
+              .add(_fonts()))
+    inputs.text("pandoc", _pandoc_version()).text("typst", series(package_version("typst")))
     inputs.text("epubcheck", _epubcheck_mode())
-    return Unit("epub", f"{book.slug}/{lang}", _dated(inputs), [Path(out_file)])
+    return Unit("epub", f"{book.slug}/{lang}", inputs, [Path(out_file)])
 
 
 def slides_unit(site: config.Site, book: config.Book, out_dir: Path) -> Unit:
@@ -407,23 +540,26 @@ def slides_unit(site: config.Site, book: config.Book, out_dir: Path) -> Unit:
     metadata, the slide theme and tools, the lock (cited GIDs), package-lock.json (Slidev, Playwright and its
     Chromium), the site's base path, Node's major version, and whether PDFs are exported and the decks
     checked in a browser (decks stored unchecked are not restored into a build that checks)."""
-    from . import academic, slides
+    from . import academic, lean, slides
 
-    inputs = (Inputs()
-              .files(book.dir / "book.toml", book.slides_dir, book.dir / "assets", paths.THEME / "slides",
-                     paths.GENERATED, paths.I18N_THEME, paths.I18N_LOCAL, paths.TOOLS / "node",
+    decks = slides.deck_names(book)
+    academic_decks = [d for d in decks if academic.is_academic(book.slides_dir / d)]
+    inputs = (_book_inputs(book, slides=True)
+              .files(paths.TOKENS, paths.TOOLS / "figkit", paths.I18N_THEME, paths.I18N_LOCAL, paths.TOOLS / "node",
                      paths.TOOLS / "tbook" / "slides.py", paths.LOCK_FILE, paths.SITE_TOML,
                      paths.ROOT / "package-lock.json")
               .text("base", slides.base_path(site))
               .text("base_url", site.base_url or "")
-              .text("no_pdf", os.environ.get("TBOOK_SLIDES_NO_PDF") == "1")
+              .text("no_pdf", os.environ.get("TBOOK_SLIDES_NO_PDF") == "1" or not site.build_release_pdfs)
               .text("no_check", os.environ.get("TBOOK_SLIDES_NO_CHECK") == "1")
               .text("node", node_version()))
-    academic_decks = [d for d in slides.deck_names(book) if academic.is_academic(book.slides_dir / d)]
+    if isinstance(lean.Lock.read_spec(), lean.BranchLock):
+        inputs.text("resolved lock", lean.Lock.load().document())
+    if len(decks) > len(academic_decks):
+        inputs.files(paths.THEME / "slides", paths.GENERATED / "tokens.css")
     if academic_decks:
-        inputs.files(book.dir, paths.THEME / "beamer", paths.TOOLS / "tbook",
-                     paths.TOKENS, paths.ROOT / "requirements.txt", paths.TOOLS / "install-tectonic.sh",
-                     paths.THEME / "typst" / "fonts").add(_fonts())
+        inputs.files(paths.THEME / "beamer", paths.TOOLS / "tbook",
+                     paths.ROOT / "requirements.txt", paths.TOOLS / "install-tectonic.sh").add(_fonts())
         inputs.text("tectonic", academic.ENGINE_VERSION).text("bundle", academic.BUNDLE)
         inputs.text("epoch", os.environ.get("SOURCE_DATE_EPOCH", academic.EPOCH))
         inputs.text("typst", package_version("typst"))
@@ -435,19 +571,48 @@ def slides_unit(site: config.Site, book: config.Book, out_dir: Path) -> Unit:
     return Unit("slides", book.slug, inputs, [Path(out_dir)])
 
 
+def viz_units(book: config.Book, ids: list[str] | None = None) -> list[Unit]:
+    registry = book.viz_dir / "visualizations.json"
+    if not registry.is_file():
+        return []
+    entries = json.loads(registry.read_text(encoding="utf-8")).get("visualizations", [])
+    selected = ids if ids is not None else [v["id"] for v in entries if v.get("status") == "live"]
+    if not selected:
+        return []
+    result = subprocess.run(["node", str(paths.TOOLS / "node/viz-thumbs.mjs"), book.slug, *selected, "--plan"],
+                            cwd=paths.ROOT, env=dict(os.environ, TBOOK_ROOT=str(paths.ROOT)),
+                            capture_output=True, text=True, check=True)
+    units = []
+    for item in json.loads(result.stdout):
+        outputs = [paths.ROOT / name for name in item["outputs"]]
+        if any(not p.resolve().is_relative_to(book.viz_dir.resolve()) for p in outputs):
+            raise ValueError("visualization capture output outside the book's viz directory")
+        inputs = Inputs().text("capture", item["key"]).text("outputs", item["outputs"])
+        units.append(Unit("viz-stills", f"{book.slug}/{item['id']}", inputs, outputs))
+    return units
+
+
 def units(site: config.Site, books: Iterable[config.Book]) -> list[Unit]:
     """Every unit of ``books`` that ``./tbook build all`` builds, with its current key."""
-    from . import build, film, slides
+    from . import build, cover, film, pandoc, slides
 
     out: list[Unit] = []
     for book in books:
+        out.extend(cover.units(site, book))
+        out.extend(viz_units(book))
+        pdf = book.outputs_pdf if site.build_release_pdfs else ()
+        epub = book.outputs_epub and site.build_release_epubs
         for ed in book.editions:
             if book.outputs_html:
                 out.append(html_unit(site, book, ed.lang, build.html_dir(book.slug, ed.lang)))
-            for variant in book.outputs_pdf:
+            if pdf or epub:
+                out.append(pandoc_unit(site, book, ed.lang, pandoc.stage_dir_for(book, ed)))
+            if pdf:
+                out.append(typst_unit(site, book, ed.lang, pandoc.stage_dir_for(book, ed) / "main.typ"))
+            for variant in pdf:
                 out.append(pdf_unit(site, book, ed.lang, variant,
                                     build.dist_dir(book.slug) / book.artifact(ed.lang, "pdf", variant)))
-            if book.outputs_epub:
+            if epub:
                 out.append(epub_unit(site, book, ed.lang, build.dist_dir(book.slug) / book.artifact(ed.lang, "epub")))
         if slides.deck_names(book):
             out.append(slides_unit(site, book, build.slides_dir(book.slug)))
@@ -652,7 +817,9 @@ def restore_local(unit: Unit, key: str | None = None) -> bool:
             why = "no valid entry.json"
         elif (data["target"], data["unit"], data["key"]) != (unit.target, unit.name, key):
             why = "it belongs to another unit"
-        elif [o.get("path") if isinstance(o, dict) else None for o in data["outputs"]] != [
+        elif len(data["outputs"]) != len(unit.outputs):
+            why = "it was stored for a different number of outputs"
+        elif not unit.relocatable and [o.get("path") if isinstance(o, dict) else None for o in data["outputs"]] != [
                 _out_path(Path(o)) for o in unit.outputs]:
             why = "it was stored for other output paths"
         else:
@@ -692,15 +859,17 @@ class _NoAuthOnRedirect(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new is not None and urllib.parse.urlsplit(newurl).netloc != urllib.parse.urlsplit(req.full_url).netloc:
+        if new is not None and urllib.parse.urlsplit(newurl)[:2] != urllib.parse.urlsplit(req.full_url)[:2]:
             new.remove_header("Authorization")
         return new
 
 
 def _open(url: str, *, accept: str, api: bool):
     headers = {"Accept": accept, "User-Agent": "tbook-build-cache"}
-    if api and _token():
-        headers["Authorization"] = f"Bearer {_token()}"
+    if api and (token := _token()):
+        if urllib.parse.urlsplit(url)[:2] != urllib.parse.urlsplit(_api())[:2]:
+            raise ValueError("Release asset is outside the GitHub API origin")
+        headers["Authorization"] = f"Bearer {token}"
     opener = urllib.request.build_opener(_NoAuthOnRedirect())
     return opener.open(urllib.request.Request(url, headers=headers), timeout=TIMEOUT)
 
@@ -761,24 +930,55 @@ def _why(exc: BaseException) -> str:
 Found = tuple[str, dict[str, Any], dict[str, Any]]  # (release tag, manifest entry, asset)
 
 
+def _read_remote_index(path: Path, repo: str) -> dict[tuple[str, str, str], Found] | None:
+    try:
+        with path.open("rb") as stream:
+            payload = stream.read(MAX_JSON + 1)
+        if len(payload) > MAX_JSON:
+            return None
+        data = json.loads(payload)
+        if data["schema"] != SCHEMA or data["repo"] != repo:
+            return None
+        index = {}
+        for tag, entry, asset in data["entries"]:
+            key = (entry["target"], entry["unit"], entry["key"])
+            if not all(isinstance(part, str) for part in key) or not isinstance(asset, dict):
+                return None
+            index[key] = (tag, entry, asset)
+        return index
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
 @lru_cache(maxsize=8)
 def _remote_index(repo: str) -> dict[tuple[str, str, str], Found]:
     """(target, unit, key) → (release tag, manifest entry, asset) over the newest ``REMOTE_RELEASES``
     published releases that carry a ``build-cache.json`` (drafts and releases without one, such as a
     release made by hand, are skipped and do not count). Read once per process; a failure is reported once
     and gives an empty index."""
-    index: dict[tuple[str, str, str], Found] = {}
     if not _REPO_RE.fullmatch(repo or ""):
-        return index
+        return {}
+    shared = os.environ.get("TBOOK_CI_RELEASE_INDEX")
+    if shared:
+        index = _read_remote_index(Path(shared), repo)
+        if index is not None:
+            return index
+    return _fetch_remote_index(repo) or {}
+
+
+def _fetch_remote_index(repo: str) -> dict[tuple[str, str, str], Found] | None:
+    index: dict[tuple[str, str, str], Found] = {}
     try:
-        releases = json.loads(_http(f"{_api()}/repos/{repo}/releases?per_page=100"))
-        if not isinstance(releases, list):
+        pages = releases.shared_release_pages(repo)
+        listing = (pages[0] if pages else []) if pages is not None else json.loads(
+            _http(f"{_api()}/repos/{repo}/releases?per_page=100"))
+        if not isinstance(listing, list):
             raise ValueError("unexpected answer")
     except Exception as exc:  # noqa: BLE001 - the build goes on without the releases
         _say(f"cache: cannot list the releases of {repo} ({_why(exc)}); building what is not stored")
-        return index
+        return None
     with_cache = []
-    for rel in releases:
+    for rel in listing:
         if not isinstance(rel, dict) or rel.get("draft"):
             continue
         listed = rel.get("assets")
@@ -810,6 +1010,17 @@ def _remote_index(repo: str) -> dict[tuple[str, str, str], Found]:
             if asset and all(isinstance(x, str) for x in k) and k not in index:
                 index[k] = (tag, e, asset)  # type: ignore[index]
     return index
+
+
+def write_ci_release_index(path: Path, repo: str | None) -> None:
+    """Prepare one bounded release index for the current CI run's build jobs."""
+    if not enabled() or not repo or not _REPO_RE.fullmatch(repo):
+        return
+    index = _fetch_remote_index(repo)
+    if index is not None:
+        payload = json.dumps({"schema": SCHEMA, "repo": repo, "entries": list(index.values())}).encode()
+        if len(payload) <= MAX_JSON:
+            path.write_bytes(payload)
 
 
 def _safe_extract(tar_path: Path, dest: Path) -> None:
@@ -845,7 +1056,7 @@ def _safe_extract(tar_path: Path, dest: Path) -> None:
                 shutil.copyfileobj(src, fh)
 
 
-def restore_remote(unit: Unit, repo: str) -> bool:
+def restore_remote(unit: Unit, repo: str, *, announce: bool = True) -> bool:
     """Fetch ``unit``'s entry for its current key from a release into the store and restore it. False (with
     one line saying why, when there was something to fetch) on any failure."""
     key = unit.key
@@ -887,14 +1098,15 @@ def restore_remote(unit: Unit, repo: str) -> bool:
         shutil.rmtree(work, ignore_errors=True)
     if not restore_local(unit, key):
         return False
-    _say(f"cache: {unit.label} restored from release {tag} ({key[:12]})")
+    if announce:
+        _say(f"cache: {unit.label} restored from release {tag} ({key[:12]})")
     return True
 
 
 # --------------------------------------------------------------------------- the build step
 
 
-def run(unit: Unit, build: Callable[[], Any] | None, *, repo: str | None = None) -> str:
+def run(unit: Unit, build: Callable[[], Any] | None, *, repo: str | None = None, announce: bool = True) -> str:
     """Build ``unit`` with ``build()`` unless its key is cached. Returns 'cached' (local store), 'release'
     (restored from a release) or 'built'. With ``build`` None the unit is only restored: 'missing' when it
     is not cached. Errors of ``build()`` propagate (nothing is stored); a store that fails for lack of
@@ -906,7 +1118,8 @@ def run(unit: Unit, build: Callable[[], Any] | None, *, repo: str | None = None)
         return "built"
     key = unit.key
     if restore_local(unit, key):
-        _say(f"cache: {unit.label} is up to date ({key[:12]})")
+        if announce:
+            _say(f"cache: {unit.label} is up to date ({key[:12]})")
         return "cached"
     if remote_enabled():
         if repo is None:
@@ -915,7 +1128,7 @@ def run(unit: Unit, build: Callable[[], Any] | None, *, repo: str | None = None)
             except Exception:  # noqa: BLE001
                 repo = None
         try:
-            if repo and restore_remote(unit, repo):
+            if repo and restore_remote(unit, repo, announce=announce):
                 return "release"
         except Exception as exc:  # noqa: BLE001 - never fail a build because a release is unreachable
             _say(f"cache: cannot restore {unit.label} from a release ({_why(exc)}); building it")
@@ -1045,7 +1258,8 @@ def export(dest: Path, current: Iterable[Unit], *, repo: str = "") -> Path:
         entry = unit.entry_dir(key)
         why = verify(entry) if entry.is_dir() else "not stored"
         if why:
-            print(f"cache export: {unit.label} is not in the store ({why}); build it first", flush=True)
+            if unit.required:
+                print(f"cache export: {unit.label} is not in the store ({why}); build it first", flush=True)
             continue
         name = asset_name(unit.target, unit.name, key)
         tmp = dest / f".{name}.tmp"
@@ -1057,3 +1271,9 @@ def export(dest: Path, current: Iterable[Unit], *, repo: str = "") -> Path:
     manifest.write_text(json.dumps({"schema": SCHEMA, "repo": repo, "generated": int(time.time()),
                                     "entries": entries}, indent=1) + "\n", encoding="utf-8")
     return manifest
+
+
+if __name__ == "__main__":
+    repo = config.load_site().repo
+    if repo and repo.lower() == os.environ.get("GITHUB_REPOSITORY", "").lower():
+        write_ci_release_index(Path(sys.argv[1]), repo)

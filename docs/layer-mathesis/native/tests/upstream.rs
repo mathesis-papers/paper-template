@@ -446,7 +446,7 @@ fn ordinary_layer_update_runs_native_migration_and_preserves_paper_bytes() {
     let text = fs::read_to_string(&cfg).unwrap();
     fs::write(
         &cfg,
-        text.replace("version = \"0.8.4\"", "version = \"0.7.6\""),
+        text.replace("version = \"0.8.5\"", "version = \"0.7.6\""),
     )
     .unwrap();
     let mut base = json(&root.join("template.d/mathesis.manifest.json")).unwrap();
@@ -532,7 +532,7 @@ fn ordinary_layer_update_runs_native_migration_and_preserves_paper_bytes() {
     command_ok(result);
     assert_eq!(
         paper::config(&root.join("template.d/mathesis.toml")).unwrap()["template"]["version"],
-        "0.8.4"
+        "0.8.5"
     );
     assert_eq!(
         paper::config(&site).unwrap()["site"]["post_build"],
@@ -597,7 +597,7 @@ fn exported_paper_profile_fits_the_layer_without_rewriting_publisher_inputs() {
 }
 
 #[test]
-fn upstream_template_update_does_not_restore_an_unowned_example() {
+fn upstream_template_update_preserves_owned_books_and_absent_examples() {
     let t = fixture();
     let root = t.path();
     let source = tempfile::tempdir().unwrap();
@@ -620,6 +620,20 @@ fn upstream_template_update_does_not_restore_an_unowned_example() {
         "books/example-monograph/book.toml",
         "upstream example fixture\n",
     );
+    put(
+        source.path(),
+        "books/example-primer/book.toml",
+        "donor bytes\n",
+    );
+    put(
+        root,
+        "books/example-primer/book.toml",
+        "local reference bytes\n",
+    );
+    let site = root.join("site.toml");
+    let contents = fs::read_to_string(&site).unwrap();
+    fs::write(site, contents.replace("hide=[]", "hide=['example-primer']")).unwrap();
+    assert_eq!(errors(root), "");
     let script = r#"import sys
 from pathlib import Path
 from tbook import template
@@ -641,6 +655,11 @@ assert (root / 'books/adapter-fixture/en/README.md').is_file()
             .output()
             .unwrap(),
     );
+    assert_eq!(
+        fs::read(root.join("books/example-primer/book.toml")).unwrap(),
+        b"local reference bytes\n"
+    );
+    assert_eq!(errors(root), "");
 }
 
 // Immutable source bytes, mapping records and scanner output for the two actual

@@ -300,6 +300,27 @@ class LedgerAncestryTests(unittest.TestCase):
         lean.Ledger(TRU).branch_contains(OLD_COMMIT, "dev")
         self.assertIsNone(gh.requests[0].get_header("Authorization"))
 
+    def test_rate_limited_api_accepts_only_proven_git_ancestors(self):
+        h = self.h
+        url_config = f"url.{h.dir.as_uri()}.insteadOf"
+        git(h.dir, "config", "uploadpack.allowFilter", "true")
+        limit = (403, None, "HTTP 403 API rate limit exceeded for installation")
+        with mock.patch.dict(os.environ, {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": url_config,
+            "GIT_CONFIG_VALUE_0": UPSTREAM,
+        }):
+            with mock.patch.object(lean, "github_api", return_value=limit):
+                yes = lean.github_branch_contains(TRU, "dev", h.a)
+                self.assertIs(yes.on_branch, True)
+                self.assertIn("Git transport", yes.detail)
+                unknown = lean.github_branch_contains(TRU, "dev", h.c)
+                self.assertIsNone(unknown.on_branch)
+                self.assertIn("rate limit", unknown.detail)
+            branch = (200, {"name": "dev", "commit": {"sha": h.b}}, "")
+            with mock.patch.object(lean, "github_api", side_effect=[branch, limit]):
+                self.assertIs(lean.github_branch_contains(TRU, "dev", h.a).on_branch, True)
+
     def test_github_overrides_a_stale_checkout_and_a_checkout_no_stands_alone(self):
         h = self.h
         git(h.dir, "update-ref", "refs/remotes/origin/dev", h.a)  # stale: dev has moved to B since the last fetch
@@ -372,6 +393,31 @@ class PinBranchTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         return ledger
+
+    @mock.patch.dict(os.environ)
+    def test_follow_writes_branch_and_resolves_at_use(self):
+        os.environ.pop("TBOOK_TRURETURING_SHA", None)
+        os.environ.pop("TBOOK_LOCK_SNAPSHOT", None)
+        self.use(FakeLedger(on_branch=True))
+        with mock.patch.object(lean, "ls_remote", side_effect=[COMMIT, OLD_COMMIT]) as ls:
+            report = pin.pin(follow=True)
+            self.assertTrue(report.written)
+            self.assertEqual(json.loads(paths.LOCK_FILE.read_text()), {
+                "schema": lean.LOCK_SCHEMA, "repo": TRU, "branch": "dev",
+            })
+            resolved = lean.Lock.load()
+            self.assertEqual(resolved.commit, OLD_COMMIT)
+            self.assertIn(GID_3V, resolved.declarations)
+            self.assertEqual(lean.Lock.load().commit, OLD_COMMIT)
+            self.assertEqual(ls.call_args_list, [mock.call(TRU, "refs/heads/dev")] * 2)
+        self.assertTrue(pin.pin(COMMIT, offline=True).written)
+        self.assertEqual(lean.Lock.load().commit, COMMIT)
+
+    def test_follow_rejects_an_untrusted_workflow_sha(self):
+        self.use(FakeLedger(on_branch=False))
+        with self.assertRaisesRegex(lean.LeanError, "cannot verify"):
+            pin.resolve_branch(lean.BranchLock(TRU, "dev"), commit=OLD_COMMIT)
+        self.assertEqual(paths.LOCK_FILE.read_text(encoding="utf-8"), self.before)
 
     def test_off_branch_commit_is_refused(self):
         led = self.use(FakeLedger(on_branch=False))
@@ -718,6 +764,19 @@ class SummaryParityTests(unittest.TestCase):
 
 
 class LockCheckTests(unittest.TestCase):
+    def test_stale_axiom_measurement_with_same_statement_pin(self):
+        with CoreRepo() as repo:
+            book = repo.book()
+            lock = make_lock()
+            lock.declarations[GID_INT]["axioms"] = []
+            live = FakeLedger()
+            live.states[lock.declarations[GID_INT]["module"]]["declarations"][1]["axioms"] = ["propext"]
+            with mock.patch.object(lean, "Ledger", return_value=live):
+                issues = []
+                check.check_lean({"demo": model.load_book_models(book)}, lock, config.load_site(), issues,
+                                 offline=True)
+            self.assertTrue(any("lock says axioms=[]" in i.message for i in issues))
+
     def test_book_filter_counts_other_books_citations(self):
         with CoreRepo() as repo:
             demo = repo.book()
@@ -996,7 +1055,9 @@ class PullRequestCacheTests(unittest.TestCase):
                      dict(event="pull_request_target", ref="refs/heads/main"),
                      dict(event="push", ref="refs/heads/feature"),
                      dict(event="workflow_dispatch", ref="refs/heads/feature")]
-        runs = {"ci.yml": trusted[:4], "pages.yml": trusted[:2], "release.yml": trusted[2:4],
+        runs = {"ci.yml": trusted[:4],
+                "pages.yml": [trusted[0], trusted[1], dict(event="schedule", ref="refs/heads/main")],
+                "release.yml": trusted[2:4],
                 "trureturing-bump.yml": [trusted[1], trusted[4]]}
         for name, ok in runs.items():
             text = (self.WORKFLOWS / name).read_text(encoding="utf-8")
@@ -1007,14 +1068,15 @@ class PullRequestCacheTests(unittest.TestCase):
             conditions = trureturing_cache_steps(self.WORKFLOWS / name)
             self.assertEqual(len(conditions), 1, name)
             cond = conditions[0]
+            plan_context = {"fromJSON(needs.plan.outputs.plan).selections.normal.checks.structure": True}
             self.assertTrue(cond, f"{name}: the .cache/trureturing step needs an if:")
             out = {"same": "false"} if "steps.target" in cond else {}
             for ctx in ok:
                 self.assertIn(ctx["event"], events, name)
-                self.assertTrue(gha_if(cond, **ctx, **out), f"{name}: {ctx}")
+                self.assertTrue(gha_if(cond, **ctx, **out, context=plan_context), f"{name}: {ctx}")
             for ctx in untrusted:
                 if ctx["event"] in events:
-                    self.assertFalse(gha_if(cond, **ctx, **out), f"{name}: {ctx}")
+                    self.assertFalse(gha_if(cond, **ctx, **out, context=plan_context), f"{name}: {ctx}")
         self.assertEqual(trureturing_cache_steps(self.WORKFLOWS.parent / "actions" / "setup" / "action.yml"), [])
 
     def setup_steps(self) -> list[dict]:
@@ -1086,8 +1148,8 @@ class PullRequestCacheTests(unittest.TestCase):
         actions/cache steps are skipped, and no setup-* action caches anything but npm. A workflow runs in them
         when one triggers it, or when a workflow that one triggers calls it; and every workflow that can be called
         (workflow_call) is checked too, since a books repository may call it from its own pull-request workflow
-        (lean-verify.yml's Lake and pip caches, re-review 4, item 1). So are the composite actions these workflows
-        use (.github/actions/setup, .github/actions/build-cache), for every value of their inputs."""
+        (lean-verify.yml's Lake and pip caches, re-review 4, item 1). The check also covers the local composite
+        actions these workflows use, for every value of their inputs."""
         pr_events = set(PR_EVENTS)
         texts = {wf.name: wf.read_text(encoding="utf-8") for wf in self.WORKFLOWS.glob("*.yml")}
         todo = []
@@ -1116,6 +1178,9 @@ class PullRequestCacheTests(unittest.TestCase):
                     cond = " ".join([m.group(3), *m.group(4).split()])
                     # a skipped restore step leaves its outputs empty
                     context = {k: "" for k in re.findall(r"steps\.[\w-]+\.outputs\.[\w-]+", cond)}
+                    context["fromJSON(needs.plan.outputs.plan).selections.normal.checks.structure"] = True
+                    context.update({"steps.verified.outcome": "success", "needs.plan.outputs.stills": "true",
+                                    "needs.plan.outputs.films": "true"})
                     for event in pr_events:
                         self.assertFalse(gha_if(cond, event=event, ref="refs/pull/7/merge", context=context),
                                          f"{name}: {uses} on {event}")
@@ -1124,7 +1189,7 @@ class PullRequestCacheTests(unittest.TestCase):
                     self.assertRegex(step, r"(?m)^\s+cache:\s*npm\s*$", name)
         self.assertIn("lean-verify.yml", seen)
         self.assertGreater(caches, 0, "ci.yml's .cache/trureturing step was examined")
-        self.assertEqual(actions, {"setup", "build-cache"})
+        self.assertEqual(actions, {"setup", "build-cache", "resolve-lock", "harness-tools"})
         action_caches = 0
         for action in sorted(actions):
             for step in action_steps(action):
@@ -1141,7 +1206,7 @@ class PullRequestCacheTests(unittest.TestCase):
                 elif re.match(r"actions/setup-\w+@", uses) and "cache" in step["with"]:
                     self.assertTrue(uses.startswith("actions/setup-node@"), f"{action}: {uses} caches")
                     self.assertEqual(step["with"]["cache"], "npm", action)
-        self.assertEqual(action_caches, 2 * 4 + 2, "pip, Chromium, fonts, film models; the build cache")
+        self.assertEqual(action_caches, 2 * 4 + 3, "pip, Chromium, fonts, film models; build and film caches")
 
     def test_lean_verify_caches_outside_pull_requests(self):
         """lean-verify.yml restores and saves its pip and Lake caches (built .olean files, which the axiom check
@@ -1206,6 +1271,34 @@ fi
 """
 
 
+class ExportRegressionWorkflowTests(unittest.TestCase):
+    def test_required_browser_exports_run_in_independent_selected_shards(self):
+        workflow = GITHUB_DIR / "workflows" / "ci.yml"
+        jobs = workflow_jobs(workflow)
+        steps = jobs["validate"]
+        rounds = [i for i, step in enumerate(steps)
+                  if 'python tools/ci/run.py unit --plan-file "$RUNNER_TEMP/ci-plan.json"' in step.get("run", "")]
+        self.assertEqual(len(rounds), 3)
+        setups = [(i, step) for i, step in enumerate(steps) if step.get("uses") == "./.github/actions/setup"]
+        self.assertEqual(len(setups), 1)
+        (early, ordinary), = setups
+        self.assertLess(early, min(rounds))
+        self.assertEqual(ordinary["with"]["browsers"], "false")
+        browser_steps = jobs['browser']
+        browser, = [s for s in browser_steps if s.get('uses') == './.github/actions/setup']
+        self.assertEqual(browser['with']['browsers'], 'true')
+        self.assertEqual(browser['with']['mdbook'], 'true')
+        required, = [s for s in browser_steps if 'run.py browser ' in s.get('run', '')]
+        self.assertIn('--items-file "$RUNNER_TEMP/browser.json"', required['run'])
+        self.assertNotIn('continue-on-error', required)
+        text = workflow.read_text()
+        section = text.split('\n  browser:\n', 1)[1].split('\n  stills:\n', 1)[0]
+        self.assertIn("if: needs.plan.outputs.browser == 'true'", section)
+        self.assertIn('needs: plan', section)
+        self.assertIn('fromJSON(needs.plan.outputs.browser_matrix)', section)
+        self.assertIn('needs: [plan, validate, browser,', text)
+
+
 class BuildCacheWorkflowTests(unittest.TestCase):
     """The build cache store (.cache/artifacts) in GitHub Actions: who restores and who saves it, the builds
     that use it, and the releases that carry it (docs/PUBLISHING.md §5, docs/VERIFICATION.md §2)."""
@@ -1218,12 +1311,14 @@ class BuildCacheWorkflowTests(unittest.TestCase):
 
     def test_store_is_restored_outside_pull_requests_and_saved_by_the_default_branch(self):
         steps = action_steps("build-cache")
-        restore, = [s for s in steps if s.get("uses", "").startswith("actions/cache/restore@")]
+        restore = next(s for s in steps if s.get("id") == "restore")
         save, = [s for s in steps if s.get("uses", "").startswith("actions/cache/save@")]
         prune = next(s for s in steps if s.get("id") == "prune")
         self.assertFalse([s for s in steps if re.match(r"actions/cache@", s.get("uses", ""))])
-        self.assertEqual(restore["with"], {"path": ".cache/artifacts", "key": "build-cache-v1-${{ github.run_id }}",
-                                           "restore-keys": "build-cache-v1-"})
+        self.assertIn("inputs.scope == 'images'", restore["with"]["path"])
+        self.assertIn(".cache/artifacts/viz-stills", restore["with"]["path"])
+        self.assertIn("image-cache-v1-", restore["with"]["key"])
+        self.assertIn("build-cache-v1-", restore["with"]["key"])
         self.assertEqual(save["with"], {"path": ".cache/artifacts", "key": "${{ steps.prune.outputs.key }}"})
         self.assertLess(steps.index(prune), steps.index(save))
         default = [dict(event="push", ref="refs/heads/main"), dict(event="workflow_dispatch", ref="refs/heads/main"),
@@ -1234,7 +1329,8 @@ class BuildCacheWorkflowTests(unittest.TestCase):
         pull_requests = [dict(event=e, ref="refs/pull/7/merge") for e in PR_EVENTS] + [
             dict(event="pull_request_target", ref="refs/heads/main")]
         for mode in ("restore", "save"):
-            ctx = {"inputs.mode": mode, "steps.prune.outputs.changed": "true"}
+            ctx = {"inputs.mode": mode, "inputs.scope": "all", "steps.prune.outputs.changed": "true",
+                   "steps.film-restore.outputs.cache-matched-key": ""}
             for run in default + other:
                 self.assertEqual(gha_if(restore["if"], **run, context=ctx), mode == "restore", (mode, run))
             for run in default:
@@ -1259,7 +1355,7 @@ class BuildCacheWorkflowTests(unittest.TestCase):
         returns to an earlier content (a revert) must still become the newest entry."""
         steps = action_steps("build-cache")
         remember = next(s for s in steps if "TBOOK_BUILD_CACHE_RESTORED" in s.get("run", "") and s.get("id") != "prune")
-        self.assertEqual(remember["env"], {"MATCHED": "${{ steps.restore.outputs.cache-matched-key }}"})
+        self.assertEqual(remember["env"], {"MATCHED": "${{ steps.film-restore.outputs.cache-matched-key || steps.restore.outputs.cache-matched-key }}"})
         prune = next(s for s in steps if s.get("id") == "prune")
         (self.tmp / "tbook").write_text("#!/usr/bin/env bash\n"
                                         "printf '%s\\n' \"$*\" >> calls.txt\n"
@@ -1283,30 +1379,39 @@ class BuildCacheWorkflowTests(unittest.TestCase):
     def building_jobs(self) -> dict[tuple[str, str], list[dict]]:
         return {(wf.name, job): steps for wf in sorted(self.WORKFLOWS.glob("*.yml"))
                 for job, steps in workflow_jobs(wf).items()
-                if any(re.search(r"^(?:\./tbook build\b|python tools/ci/films.py\b)", s.get("run", ""), re.M) for s in steps)}
+                if any(re.search(r"^(?:\./tbook build\b|python tools/ci/films.py\b|python tools/ci/run.py slides(?:\s|$))", s.get("run", ""), re.M) for s in steps)}
 
     def test_builds_go_through_the_cache(self):
         """Every job that builds restores the store first (outside pull requests: the action decides), looks
         missing units up in releases, and builds for the Pages URL as pages.yml does, so that all of them share
         keys; jobs that build films install the film toolchain and fail when a film cannot be rendered; only
-        pages.yml saves the store, after its build ran."""
+        pages.yml saves after building; CI saves only after the successful aggregate merges shards."""
         jobs = self.building_jobs()
         self.assertEqual(set(jobs), {("ci.yml", "build"), ("ci.yml", "media"), ("ci.yml", "films"), ("pages.yml", "build"),
-                                     ("release.yml", "build"), ("template-release.yml", "site")})
+                                     ("release.yml", "films"), ("release.yml", "build"), ("template-release.yml", "site")})
         for (wf, job), steps in jobs.items():
             where = f"{wf}, job {job}"
-            builds = [i for i, s in enumerate(steps) if re.search(r"^(?:\./tbook build\b|python tools/ci/films.py\b)", s.get("run", ""), re.M)]
+            builds = [i for i, s in enumerate(steps) if re.search(r"^(?:\./tbook build\b|python tools/ci/films.py\b|python tools/ci/run.py slides(?:\s|$))", s.get("run", ""), re.M)]
             cache = [(i, s["with"].get("mode")) for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/build-cache"]
             restores = [i for i, mode in cache if mode == "restore"]
             saves = [i for i, mode in cache if mode == "save"]
             self.assertEqual(len(restores), 1, where)
             self.assertLess(restores[0], builds[0], where)
             pages = [i for i, s in enumerate(steps) if s.get("uses", "").startswith("actions/configure-pages@")]
-            self.assertEqual(len(pages), 1, where)
-            self.assertEqual(steps[pages[0]].get("id"), "pages", where)
-            self.assertLess(pages[0], restores[0], where)
-            self.assertEqual(steps[restores[0]]["with"].get("pages-url"), "${{ steps.pages.outputs.base_url }}", where)
-            if wf != "pages.yml":  # pages.yml asks only when its probe found Pages enabled
+            if wf == "pages.yml":
+                self.assertEqual(pages, [], where)
+                self.assertEqual(steps[restores[0]]["with"].get("pages-url"),
+                                 "${{ needs.probe.outputs.base_url }}", where)
+            elif wf == "ci.yml":
+                self.assertEqual(pages, [], where)
+                self.assertEqual(steps[restores[0]]["with"].get("pages-url"),
+                                 "${{ needs.plan.outputs.pages_url }}", where)
+            else:
+                self.assertEqual(len(pages), 1, where)
+                self.assertEqual(steps[pages[0]].get("id"), "pages", where)
+                self.assertLess(pages[0], restores[0], where)
+                self.assertEqual(steps[restores[0]]["with"].get("pages-url"),
+                                 "${{ steps.pages.outputs.base_url }}", where)
                 self.assertEqual(steps[pages[0]].get("continue-on-error"), "true", where)
             films, film_if = False, ""
             for i in builds:
@@ -1343,7 +1448,29 @@ class BuildCacheWorkflowTests(unittest.TestCase):
                 self.assertFalse(gha_if(cond, event="push", ref="refs/heads/main", cancelled=True,
                                         context={"steps.build.outcome": "failure"}))
             else:
-                self.assertEqual(saves, [], f"{where}: only pages.yml saves the store")
+                self.assertEqual(saves, [], f"{where}: only Pages and the successful CI aggregate save the store")
+
+    def test_ci_aggregation_saves_verified_entries_without_publishing_fonts(self):
+        steps = workflow_jobs(self.WORKFLOWS / "ci.yml")["check"]
+        save = next(s for s in steps if s.get("uses") == "./.github/actions/build-cache"
+                    and s["with"].get("mode") == "save")
+        self.assertEqual(save["with"].get("prune"), "false")
+        aggregate_guard = next(s for s in action_steps("build-cache")
+                               if "prune=false is reserved" in s.get("run", ""))
+        for job, denied in (("check", False), ("build", True), ("media", True)):
+            self.assertEqual(gha_if(aggregate_guard["if"], event="push", ref="refs/heads/main", context={
+                "inputs.mode": "save", "inputs.prune": "false", "github.job": job}), denied)
+        merge = next(s for s in steps if "cache_store.py merge" in s.get("run", ""))
+        verify = next(s for s in steps if "--verify --needs-file" in s.get("run", ""))
+        self.assertLess(steps.index(verify), steps.index(merge))
+        self.assertLess(steps.index(merge), steps.index(save))
+        self.assertNotIn("always()", merge.get("if", ""), "a failed planned job must skip cache publication")
+        prune = next(s for s in action_steps("build-cache") if s.get("id") == "prune")
+        # The action still applies its own trusted-event/ref gate, including prune=false.
+        for event, ref in (("pull_request", "refs/pull/7/merge"), ("pull_request_target", "refs/heads/main"),
+                           ("workflow_dispatch", "refs/heads/feature")):
+            self.assertFalse(gha_if(prune["if"], event=event, ref=ref,
+                                    context={"inputs.mode": "save", "inputs.prune": "false"}))
 
     def test_pdf_and_epub_jobs_see_the_same_system_fonts(self):
         """PDF and EPUB keys include the font families Typst finds on the system, so every job that builds them
@@ -1377,13 +1504,30 @@ class BuildCacheWorkflowTests(unittest.TestCase):
         """ci.yml leaves the films to pages.yml on the default branch and to the release workflows on tags,
         which build them (pages.yml also stores them); a film is not rendered by two runs of one push."""
         text = (self.WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
-        match = re.search(r"(?ms)^  films:\n.*?^    if: >-\n(.*?)^    runs-on:", text)
-        self.assertTrue(match)
-        condition = " ".join(match.group(1).split())
-        self.assertFalse(gha_if(condition, event="push", ref="refs/heads/main"))
-        self.assertFalse(gha_if(condition, event="push", ref="refs/tags/v1.0.0"))
-        self.assertTrue(gha_if(condition, event="workflow_dispatch", ref="refs/heads/feature"))
-        self.assertTrue(gha_if(condition, event="pull_request", ref="refs/pull/7/merge"))
+        self.assertIn("if: needs.plan.outputs.films == 'true'", text)
+        # Event behavior is exercised on real Git trees in test_ci_performance;
+        # the workflow must consume that decision without a second event classifier.
+        self.assertIn("matrix: ${{ fromJSON(needs.plan.outputs.film_matrix) }}", text)
+        from test_ci_performance import planner
+        self.assertEqual(planner.event_profiles("push", False), ["normal", "films"])
+
+    def test_film_coverage_is_uploaded_after_responsibility_verification(self):
+        for workflow, job in (("ci.yml", "check"), ("pages.yml", "coverage")):
+            steps = workflow_jobs(self.WORKFLOWS / workflow)[job]
+            verify = next(s for s in steps if "--verify" in s.get("run", ""))
+            upload = next(s for s in steps if s["with"].get("name") == "tbook-coverage-films")
+            self.assertLess(steps.index(verify), steps.index(upload))
+            self.assertEqual(upload["with"]["path"], "coverage/films.json")
+            self.assertEqual(upload["with"]["if-no-files-found"], "error")
+            for publish in ("true", "false"):
+                for responsible in (True, False):
+                    context = {"needs.plan.outputs.publish": publish}
+                    if workflow == "ci.yml":
+                        context["fromJSON(needs.plan.outputs.plan).coverage.films"] = {} if responsible else None
+                    else:
+                        context["needs.plan.outputs.site"] = str(responsible).lower()
+                    self.assertEqual(gha_if(upload["if"], event="workflow_dispatch", ref="refs/heads/main",
+                                             context=context), publish == "true" and responsible)
 
     def test_pages_build_step_times_out_before_the_job(self):
         """A step that runs out of time fails and the save still runs; a job that does is cancelled and
@@ -1414,7 +1558,8 @@ class BuildCacheWorkflowTests(unittest.TestCase):
         log.write_text("", encoding="utf-8")
         summary = self.tmp / "summary.md"
         r = run_bash(self.publish_step(workflow)["run"], self.tmp, {
-            **env, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GH_LOG": str(log), "FAKE_STATE": state,
+            "GITHUB_EVENT_NAME": "push", **env, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "GH_LOG": str(log), "FAKE_STATE": state,
             "GH_TOKEN": "t", "GH_REPO": "o/r", "GITHUB_REPOSITORY": "o/r", "GITHUB_STEP_SUMMARY": str(summary),
             "RUNNER_TEMP": str(self.tmp / "runner")})
         return r, log.read_text(encoding="utf-8").splitlines()
@@ -1464,10 +1609,33 @@ class BuildCacheWorkflowTests(unittest.TestCase):
         env = {"TAG": "demo-v1.0.0", "TITLE": "Demo 1.0.0", "PRERELEASE": "false"}
         self.check_publish("release.yml", env, files, "")
         self.check_publish("release.yml", {**env, "PRERELEASE": "true"}, files, " --prerelease")
+        sha = "a" * 40
+        preview = {**env, "TAG": f"preview-dev-{sha}", "PRERELEASE": "true",
+                   "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_SHA": sha}
+        self.check_publish("release.yml", preview, files, " --prerelease --latest=false")
+        _, calls = self.run_publish("release.yml", "none", preview)
+        self.assertIn(f" --target {sha} --prerelease ",
+                      next(c for c in calls if c.startswith("release create ")))
         (self.tmp / "release" / "cache" / "build-cache.json").unlink()
         r, calls = self.run_publish("release.yml", "none", env)
         self.assertNotEqual(r.returncode, 0, "a release without its build cache is not created")
         self.assertEqual(calls, [])
+
+    def test_template_release_accepts_only_successful_ci_or_verified_reuse(self):
+        wf = self.WORKFLOWS / "template-release.yml"
+        lookup = next(s for s in workflow_jobs(wf)["verify"] if s.get("id") == "ci")
+        for selector in ('actions/workflows/ci.yml/runs', 'branch="$DEFAULT_BRANCH"', 'event=push',
+                         'head_sha="$sha"', 'status=success', '.head_repository.full_name == env.GITHUB_REPOSITORY'):
+            self.assertIn(selector, lookup["run"])
+        publish = wf.read_text().split("\n  publish:\n", 1)[1].split("    runs-on:", 1)[0]
+        guard = " ".join(publish.split("    if: >-", 1)[1].split())
+        for ci, verified, expected in (("success", "", True), ("skipped", "123", True),
+                                       ("skipped", "", False), ("failure", "123", False)):
+            ctx = {"needs.verify.result": "success", "needs.site.result": "success", "needs.ci.result": ci,
+                   "needs.verify.outputs.verified_ci": verified}
+            self.assertEqual(gha_if(guard, event="push", ref="refs/tags/v1", context=ctx), expected)
+            ctx["needs.site.result"] = "failure"
+            self.assertFalse(gha_if(guard, event="push", ref="refs/tags/v1", context=ctx))
 
     def test_template_release_attaches_the_example_site_cache(self):
         jobs = workflow_jobs(self.WORKFLOWS / "template-release.yml")

@@ -13,8 +13,33 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
+import { readTrureturingLock } from './trureturing-lock.mjs';
+import { parseGid, sourceUrl } from './lean-gid.mjs';
+
+export { GID_RE, parseGid } from './lean-gid.mjs';
+
 // tools/node/slides-lib.mjs -> repository root (TBOOK_ROOT overrides, as in tools/tbook/paths.py)
 export const ROOT = resolve(process.env.TBOOK_ROOT || join(dirname(fileURLToPath(import.meta.url)), '..', '..'));
+// Materialize palette derivatives for direct Node commands after a source-only checkout.
+function themeNeedsGeneration() {
+  if (!existsSync(join(ROOT, 'theme/tokens.json'))) return false;
+  if (['css', 'typ', 'mjs'].some((ext) => !existsSync(join(ROOT, `theme/generated/tokens.${ext}`)))) return true;
+  try {
+    const source = JSON.parse(readFileSync(join(ROOT, 'theme/tokens.json'), 'utf8'));
+    const module = readFileSync(join(ROOT, 'theme/generated/tokens.mjs'), 'utf8');
+    const encoded = /export const TOKENS = (\{[\s\S]*\});\s*export default TOKENS;/.exec(module)?.[1];
+    const expected = Object.fromEntries(['screen', 'paper', 'film', 'semantic', 'font', 'effect'].map((key) => [key, source[key]]));
+    return !encoded || JSON.stringify(JSON.parse(encoded)) !== JSON.stringify(expected);
+  } catch { return true; }
+}
+if (themeNeedsGeneration()) {
+  const python = process.env.TBOOK_PYTHON || (existsSync(join(ROOT, '.venv/bin/python')) ? join(ROOT, '.venv/bin/python') : 'python3');
+  const toolRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const generated = spawnSync(python, ['-c', 'from tbook import theme; theme.write()'], {
+    cwd: ROOT, env: { ...process.env, TBOOK_ROOT: ROOT, PYTHONPATH: [toolRoot, process.env.PYTHONPATH].filter(Boolean).join(sep === '/' ? ':' : ';') }, encoding: 'utf8'
+  });
+  if (generated.status !== 0) throw new Error(`Cannot generate theme tokens: ${generated.stderr || generated.error}`);
+}
 export const BOOKS = join(ROOT, 'books');
 export const THEME_DIR = join(ROOT, 'theme', 'slides');
 export const TEMPLATES = join(ROOT, 'templates', 'slides');
@@ -416,20 +441,17 @@ export function namedBook(slug, root = ROOT) {
 }
 
 export function loadLock(root = ROOT) {
-  const file = join(root, 'trureturing.lock.json');
-  if (!existsSync(file)) return null;
-  return JSON.parse(readFileSync(file, 'utf8'));
+  return readTrureturingLock(root);
 }
 
 // Source permalink of a locked declaration at the pinned commit (same as tbook.lean.Lock.source_url).
 export function leanSourceUrl(lock, gid) {
   if (!lock) return '';
-  const module = gid.slice(0, gid.indexOf('.')) || gid;
-  const line = lock.declarations?.[gid]?.line;
-  return `https://github.com/${lock.repo}/blob/${lock.commit}/${module}.lean${line ? `#L${line}` : ''}`;
+  const module = lock.mode === 'lean-source'
+    ? parseGid(gid, lock)?.module
+    : gid.slice(0, gid.indexOf('.')) || gid;
+  return module ? sourceUrl(lock, module, lock.declarations?.[gid]?.line) : '';
 }
-
-export const GID_RE = /^D[0-9]+\/S[0-9]+\/(?:[A-Za-z_][A-Za-z0-9_]*\/)*[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*$/;
 
 // --------------------------------------------------------------------------- decks
 

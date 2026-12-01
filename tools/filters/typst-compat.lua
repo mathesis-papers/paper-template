@@ -45,6 +45,18 @@ checks that.
 
 local M = {}
 
+-- Pandoc's math writers accept \mathrm but reject the legacy font declaration
+-- in a braced label. Keep the group so a whole subscript or accent argument
+-- still belongs to its preceding operator.
+function M.roman_label(element)
+  element.text = element.text:gsub([[(\*){%s*\rm%s+([%w]+)%s*}]], function(slashes, label)
+    if #slashes % 2 == 0 then
+      return slashes .. [[{\mathrm{]] .. label .. "}}"
+    end
+  end)
+  return element
+end
+
 -- {name Pandoc writes, name Typst knows}; matched as whole names (a longer name is not touched), and the
 -- modifiers that follow (sect.big → inter.big) are kept.
 M.RENAMES = {
@@ -1185,11 +1197,6 @@ function M.rename(code)
   return table.concat(out)
 end
 
--- Stable, document-local identities let the layout look up just one formula's width.
--- Both filters load this module separately, so keep their namespaces distinct.
-local inline_index = 0
-local inline_namespace = pandoc.path.filename(PANDOC_SCRIPT_FILE):gsub("%.lua$", "")
-
 local function write(el)
   local typ = pandoc.write(pandoc.Pandoc({ pandoc.Plain({ el }) }), "typst", { wrap_text = "wrap-none" })
   return (typ:gsub("[ \t\r\n]+$", ""))
@@ -1212,12 +1219,6 @@ function M.math(el)
   if source ~= el and (fixed:find("\238[\128-\135][\128-\191]") or fixed:find("#h%([3-6]%d%d%dem%)")) then
     source, typ = el, write(el)
     fixed = M.rename(typ)
-  end
-  if el.mathtype == "InlineMath" then
-    inline_index = inline_index + 1
-    -- Group the identity with its equation: in shorthand headings a bare label
-    -- would otherwise attach to the heading and replace its public anchor.
-    return pandoc.RawInline("typst", "#[" .. fixed .. "<tr-inline-" .. inline_namespace .. "-" .. inline_index .. ">]")
   end
   if fixed == typ and source == el then return nil end
   return pandoc.RawInline("typst", fixed)

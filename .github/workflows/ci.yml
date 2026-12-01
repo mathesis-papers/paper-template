@@ -1,73 +1,195 @@
-# Continuous integration (managed by the template; works in the template repository and in every
-# books repository created from it, including one that hides the example books (site.toml [books].hide),
-# deleted them or has no book yet: with nothing to build, every step passes).
-#
-#   check  ./tbook check (structure, bilingual parity, Lean citations re-verified against trureturing's
-#          frozen ledger at the pinned commit, which must be on the site.toml trureturing branch: the check
-#          steps pass github.token for GitHub's compare API), theme tokens, unit tests, template manifest
-#          (template repository only), static checks of visualizations and slides; in the template
-#          repository also the checks and unit tests once more without books/example-monograph, and once
-#          more with the example books hidden (site.toml [books].hide = ["example-*"])
-#   build  HTML (mdBook), PDF (screen + print), EPUB → workflow artifacts
-#   viz    visualization browser tests, in eight parallel shards
-#   viz-slow  the same suites with animation frames a second apart (node tools/node/viz-test.mjs --slow), as a
-#          busy runner delivers them: only when started by hand (workflow_dispatch, input slow_frames) and weekly
-#          (schedule); the weekly run does nothing else, and pull requests never wait for it
-#   media  slide decks (Slidev + Chromium)
-#   films  strict film builds, in four parallel shards
-#
-# build and media go through the build cache (docs/PUBLISHING.md §5): outside pull-request events they
-# restore the store that pages.yml saved; PRs read an artifact from a successful default-branch Pages run.
-# In every event they may restore a unit from the newest published
-# releases (TBOOK_CACHE_REMOTE=1). CI never saves the Actions cache. Both use the Pages URL, as pages.yml
-# does, so that their keys are the site's keys.
-#
-# Also callable from other workflows (workflow_call), e.g. before a release. A caller grants contents: read
-# actions: read (the trusted Pages artifact) and pages: read (actions/configure-pages).
+# Managed CI: plan before setup/cache; Check is the stable required aggregate.
 name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
+      selection_mode:
+        description: auto selects changed inputs; full diagnoses all consumers
+        type: choice
+        options: [auto, full]
+        default: auto
+      base:
+        description: Optional Git comparison baseline SHA
+        type: string
+      head:
+        description: Optional expected checkout SHA
+        type: string
       slow_frames:
-        description: Also run the visualization browser tests with slow frames (viz-slow, about 20 minutes)
+        description: Also select the slow-frame visualization profile
         type: boolean
-        default: true
+        default: false
   workflow_call:
+    inputs:
+      selection_mode:
+        type: string
+        default: auto
+      base:
+        type: string
+        default: ''
+      head:
+        type: string
+        default: ''
+      slow_frames:
+        type: boolean
+        default: false
   schedule:
-    - cron: '29 3 * * 3' # Wednesdays 03:29 UTC: viz-slow only
+    - cron: '29 3 * * 3'
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  # a scheduled run has a group of its own, so that a push to main does not cancel it
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'schedule' && '-schedule' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
+  group: >-
+    ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{
+      github.event_name == 'push' && format('-{0}', github.sha) ||
+      github.event_name == 'schedule' && '-schedule' || '' }}
+  # Push plans compare the event's before and after commits. Give each push its own
+  # group so a burst of merges verifies every interval, without replacing pending runs.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   PYTHONUNBUFFERED: '1'
   FORCE_COLOR: '0'
 
 jobs:
-  check:
-    name: Check
-    # The weekly run of this workflow is for viz-slow alone; build, viz, media and films need check and are
-    # skipped with it. (In a called workflow github.workflow_ref names the caller: a caller's schedule runs it all.)
-    if: github.event_name != 'schedule' || !contains(github.workflow_ref, '/.github/workflows/ci.yml@')
+  plan:
+    name: Plan affected work
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      pages: read
+    outputs:
+      plan_attempt: ${{ github.run_attempt }}
+      plan: ${{ steps.plan.outputs.plan }}
+      pages_url: ${{ steps.pages.outputs.base_url }}
+      release_index: ${{ steps.share-release-index.outputs.artifact-id }}
+      trureturing_sha: ${{ steps.lock.outputs.sha }}
+      lock_artifact: ${{ steps.share.outputs.artifact-id }}
+      site: ${{ steps.plan.outputs.site }}
+      publish: ${{ steps.plan.outputs.publish }}
+      validate: ${{ steps.plan.outputs.validate }}
+      browser: ${{ steps.plan.outputs.browser }}
+      browser_matrix: ${{ steps.plan.outputs.browser_matrix }}
+      build: ${{ steps.plan.outputs.build }}
+      viz: ${{ steps.plan.outputs.viz }}
+      viz_slow: ${{ steps.plan.outputs.viz_slow }}
+      media: ${{ steps.plan.outputs.media }}
+      films: ${{ steps.plan.outputs.films }}
+      stills: ${{ steps.plan.outputs.stills }}
+      still_matrix: ${{ steps.plan.outputs.still_matrix }}
+      build_matrix: ${{ steps.plan.outputs.build_matrix }}
+      viz_matrix: ${{ steps.plan.outputs.viz_matrix }}
+      slow_matrix: ${{ steps.plan.outputs.slow_matrix }}
+      film_matrix: ${{ steps.plan.outputs.film_matrix }}
+    steps:
+      - name: Check out the tested tree and complete history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Select before installing or downloading caches
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_WORKFLOW_REF: ${{ github.workflow_ref }}
+          SELECTION_MODE: ${{ inputs.selection_mode || 'auto' }}
+          SELECTION_BASE: ${{ inputs.base }}
+          SELECTION_HEAD: ${{ inputs.head }}
+          SLOW_FRAMES: ${{ inputs.slow_frames }}
+        run: python3 tools/ci/plan.py
+
+      - name: Resolve one Pages URL for build cache keys
+        if: steps.plan.outputs.build == 'true' || steps.plan.outputs.media == 'true' || steps.plan.outputs.films == 'true'
+        id: pages
+        continue-on-error: true
+        uses: actions/configure-pages@v6
+
+      - name: Resolve the branch lock once for selected jobs
+        if: contains(fromJSON(steps.plan.outputs.plan).tasks.*, true)
+        id: lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRURETURING_TOKEN: ${{ secrets.TRURETURING_TOKEN }}
+        run: |
+          snapshot="$RUNNER_TEMP/trureturing-lock.json"
+          ./tbook resolve-lock --branch-only > "$snapshot"
+          if [[ -s "$snapshot" ]]; then
+            sha="$(jq -er .commit "$snapshot")"
+            echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Share the resolved lock with this run
+        if: steps.lock.outputs.sha != ''
+        id: share
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-ci-lock-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trureturing-lock.json
+          if-no-files-found: error
+
+      - name: Prepare one Release cache index for selected builds
+        if: >-
+          steps.plan.outputs.build == 'true' || steps.plan.outputs.media == 'true' ||
+          steps.plan.outputs.films == 'true' || steps.plan.outputs.stills == 'true'
+        id: release-index
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: PYTHONPATH=tools timeout 45s python3 -m tbook.buildcache "$RUNNER_TEMP/release-index.json"
+      - name: Share the Release cache index in this run
+        if: steps.release-index.outcome == 'success'
+        id: share-release-index
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-ci-release-index-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-index.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  validate:
+    name: Validate selected inputs
+    needs: plan
+    if: needs.plan.outputs.validate == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      TBOOK_TRURETURING_SHA: ${{ needs.plan.outputs.trureturing_sha }}
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
+      - &download-lock
+        name: Download this plan's lock snapshot
+        if: needs.plan.outputs.trureturing_sha != ''
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.plan.outputs.lock_artifact }}
+          path: ${{ runner.temp }}/planned-lock
+          merge-multiple: true
+      - &use-lock
+        name: Use the planned trureturing commit
+        if: needs.plan.outputs.trureturing_sha != ''
+        run: |
+          snapshot="$RUNNER_TEMP/planned-lock/trureturing-lock.json"
+          jq -e --arg sha "$TBOOK_TRURETURING_SHA" '.commit == $sha' "$snapshot" >/dev/null
+          echo "TBOOK_LOCK_SNAPSHOT=$snapshot" >> "$GITHUB_ENV"
+
+      - name: Materialize the complete selected plan
+        # toJSON escapes string newlines; the quoted here-document keeps data inert.
+        # The runner writes this script to disk, so payloads never enter exec arguments/env.
+        run: |
+          cat <<'TBOOK_PLAN_JSON' > "$RUNNER_TEMP/ci-plan.json"
+          ${{ toJSON(fromJSON(needs.plan.outputs.plan)) }}
+          TBOOK_PLAN_JSON
 
       - name: Set up the toolchain
+        if: fromJSON(needs.plan.outputs.plan).selections.normal.checks.structure || fromJSON(needs.plan.outputs.plan).selections.normal.checks.unit || fromJSON(needs.plan.outputs.plan).selections.normal.checks.browser || fromJSON(needs.plan.outputs.plan).selections.normal.checks.viz_static || fromJSON(needs.plan.outputs.plan).selections.normal.checks.slides_static
         uses: ./.github/actions/setup
         with:
+          browsers: 'false'
           fonts: 'false'
           mdbook: 'true'
 
@@ -78,16 +200,18 @@ jobs:
         # read state from raw.githubusercontent.com and ask the compare API; tbook ignores .cache/trureturing
         # in them anyway (docs/VERIFICATION.md §2).
         if: >-
+          fromJSON(needs.plan.outputs.plan).selections.normal.checks.structure &&
           github.event_name != 'pull_request' && github.event_name != 'pull_request_target' &&
           (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
           startsWith(github.ref, 'refs/tags/'))
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: .cache/trureturing
           key: trureturing-state-${{ hashFiles('trureturing.lock.json') }}
           restore-keys: trureturing-state-
 
       - name: Books, bilingual parity and Lean citations
+        if: fromJSON(needs.plan.outputs.plan).selections.normal.checks.structure
         env:
           # Without a trureturing checkout, check asks GitHub's compare API whether the pinned commit is on
           # the site.toml branch (in pull requests always: no cache is read there); in GitHub Actions an
@@ -95,34 +219,39 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           # Optional repository secret for a private trureturing (raw files and the compare API).
           TRURETURING_TOKEN: ${{ secrets.TRURETURING_TOKEN }}
-        run: ./tbook check
+        run: python tools/ci/run.py structure --plan-file "$RUNNER_TEMP/ci-plan.json"
+
+      - name: Generated publication files stay out of Git
+        run: ./tbook artifacts check
 
       - name: Theme tokens are up to date
+        if: fromJSON(needs.plan.outputs.plan).selections.normal.checks.theme
         run: ./tbook theme --check
 
       - name: Unit tests
+        if: fromJSON(needs.plan.outputs.plan).selections.normal.checks.unit
         env:
           PYTHONPATH: tools
-        run: python -m unittest discover -s tools/tests -v
+        run: python tools/ci/run.py unit --plan-file "$RUNNER_TEMP/ci-plan.json"
 
       - name: Template manifest is up to date
-        if: github.repository == 'the-omega-institute/trureturing-books-template'
+        if: fromJSON(needs.plan.outputs.plan).selections.normal.checks.manifest
         run: ./tbook template manifest --check
 
       - name: Visualizations (static validation)
-        if: hashFiles('tools/node/viz-validate.mjs') != ''
-        run: node tools/node/viz-validate.mjs
+        if: fromJSON(needs.plan.outputs.plan).selections.normal.checks.viz_static
+        run: python tools/ci/run.py viz-static --plan-file "$RUNNER_TEMP/ci-plan.json"
 
       - name: Slides (static checks)
-        if: hashFiles('tools/node/slides-check.mjs') != ''
-        run: node tools/node/slides-check.mjs
+        if: fromJSON(needs.plan.outputs.plan).selections.normal.checks.slides_static
+        run: python tools/ci/run.py slides-static --plan-file "$RUNNER_TEMP/ci-plan.json"
 
       - name: Without the example books (template repository only)
         # Books repositories may delete the template's example books (books/example-*; hiding them with
         # site.toml [books].hide is the alternative, tested below) and run this same CI with no book at all.
         # Repeat the checks and the unit tests in a worktree without them, so that no managed check or test
         # comes to depend on them.
-        if: github.repository == 'the-omega-institute/trureturing-books-template'
+        if: fromJSON(needs.plan.outputs.plan).selections.normal.checks.compat
         env:
           PYTHONPATH: tools
           GITHUB_TOKEN: ${{ github.token }}
@@ -147,14 +276,14 @@ jobs:
           ./tbook check
           node tools/node/viz-validate.mjs
           node tools/node/slides-check.mjs
-          python -m unittest discover -s tools/tests
+          python tools/ci/run.py unit --plan-file "$RUNNER_TEMP/ci-plan.json"
 
       - name: With the example books hidden (template repository only)
         # Books repositories keep the template's example books and hide them (site.toml [books].hide =
         # ["example-*"], skills/book-new), so that merging template changes never conflicts over deleted files.
         # Repeat the checks and the unit tests after hiding them and refreshing the lock at another commit:
         # every command must skip them, and no managed test may depend on their declarations or commit.
-        if: github.repository == 'the-omega-institute/trureturing-books-template'
+        if: fromJSON(needs.plan.outputs.plan).selections.normal.checks.compat
         env:
           PYTHONPATH: tools
           GITHUB_TOKEN: ${{ github.token }}
@@ -187,59 +316,203 @@ jobs:
           if grep '^example-' <<<"$visible"; then echo "::error::./tbook books lists a hidden book"; exit 1; fi
           node tools/node/viz-validate.mjs
           node tools/node/slides-check.mjs
-          python -m unittest discover -s tools/tests
+          python tools/ci/run.py unit --plan-file "$RUNNER_TEMP/ci-plan.json"
 
-  build:
-    name: Build books (${{ matrix.name }})
-    needs: check
+  browser:
+    name: Tool browser regressions (${{ matrix.shard }})
+    needs: plan
+    if: needs.plan.outputs.browser == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {name: html, target: html, options: ''}
-          - {name: pdf-screen, target: pdf, options: '--variant screen'}
-          - {name: pdf-print, target: pdf, options: '--variant print'}
-          - {name: pdf-academic, target: pdf, options: '--variant academic'}
-          - {name: epub, target: epub, options: ''}
+      matrix: ${{ fromJSON(needs.plan.outputs.browser_matrix) }}
+    env:
+      TBOOK_TRURETURING_SHA: ${{ needs.plan.outputs.trureturing_sha }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+      - *download-lock
+      - *use-lock
+      - name: Materialize the selected plan and browser shard
+        run: |
+          cat <<'TBOOK_PLAN_JSON' > "$RUNNER_TEMP/ci-plan.json"
+          ${{ toJSON(fromJSON(needs.plan.outputs.plan)) }}
+          TBOOK_PLAN_JSON
+          cat <<'TBOOK_BROWSER_JSON' > "$RUNNER_TEMP/browser.json"
+          ${{ toJSON(matrix.items) }}
+          TBOOK_BROWSER_JSON
+      - name: Set up selected browser tools
+        uses: ./.github/actions/setup
+        with:
+          browsers: 'true'
+          fonts: 'false'
+          mdbook: 'true'
+      - name: Run the selected browser shard
+        env:
+          PYTHONPATH: tools
+        run: python tools/ci/run.py browser --plan-file "$RUNNER_TEMP/ci-plan.json" --items-file "$RUNNER_TEMP/browser.json"
+
+  stills:
+    name: Prepare visualization images (${{ matrix.shard }})
+    needs: plan
+    if: needs.plan.outputs.stills == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.still_matrix) }}
     permissions:
       contents: read
       actions: read
-      # actions/configure-pages reads the Pages configuration (private repositories refuse it without this).
       pages: read
+    env:
+      TBOOK_TRURETURING_SHA: ${{ needs.plan.outputs.trureturing_sha }}
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
+      - *download-lock
+      - *use-lock
+      - name: Set up capture tools
+        uses: ./.github/actions/setup
+        with:
+          browsers: 'true'
+          fonts: 'true'
+          mdbook: 'false'
+      - name: Restore reusable images
+        uses: ./.github/actions/build-cache
+        with:
+          mode: restore
+          scope: images
+      - &download-release-index
+        name: Download this plan's Release cache index
+        if: needs.plan.outputs.release_index != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.plan.outputs.release_index }}
+          path: ${{ runner.temp }}/release-cache
+          merge-multiple: true
+      - name: Prepare selected images
+        env:
+          TBOOK_CACHE_REMOTE: '1'
+          TBOOK_CI_RELEASE_INDEX: ${{ runner.temp }}/release-cache/release-index.json
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cat <<'TBOOK_IMAGES_JSON' > "$RUNNER_TEMP/images.json"
+          ${{ toJSON(matrix.items) }}
+          TBOOK_IMAGES_JSON
+          python3 tools/ci/stills.py --items-file "$RUNNER_TEMP/images.json" --out "$RUNNER_TEMP/prepared-images"
+      - name: Share complete image entries with every export
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-stills-${{ github.run_attempt }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/prepared-images
+          include-hidden-files: true
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    name: Build books (${{ matrix.name }})
+    if: always() && !cancelled() && needs.plan.outputs.build == 'true' && (needs.stills.result == 'success' || needs.stills.result == 'skipped')
+    needs: [plan, stills]
+    runs-on: ubuntu-24.04
+    # Cold exports of large books capture all cited visualization stills before typesetting.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.build_matrix) }}
+    permissions:
+      contents: read
+      actions: read
+    env:
+      TBOOK_TRURETURING_SHA: ${{ needs.plan.outputs.trureturing_sha }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+      - *download-lock
+      - *use-lock
 
       - name: Set up the toolchain
         uses: ./.github/actions/setup
         with:
+          browsers: 'false'
           fonts: 'true'
-          mdbook: 'true'
+          mdbook: ${{ matrix.target == 'html' }}
 
-      - name: Configure Pages
-        # The site's address is part of every cache key. Without Pages (not enabled, or not readable) this
-        # step fails, the build uses site.toml's address, and so does pages.yml.
-        id: pages
-        continue-on-error: true
-        uses: actions/configure-pages@v6
-
-      - name: Restore the build cache (and use the Pages URL)
+      - name: Restore reusable export inputs (and use the Pages URL)
         uses: ./.github/actions/build-cache
         with:
+          # Book source changes invalidate prior export keys. Reuse the more stable
+          # image inputs and let the builder look up exact unit keys in releases.
           mode: restore
-          pages-url: ${{ steps.pages.outputs.base_url }}
+          scope: ${{ matrix.target == 'html' && 'none' || 'images' }}
+          pages-url: ${{ needs.plan.outputs.pages_url }}
 
+      - name: Download prepared visualization images
+        if: matrix.target != 'html' && needs.plan.outputs.stills == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: tbook-stills-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/prepared-image-shards
+      - name: Import verified image entries
+        if: matrix.target != 'html' && needs.plan.outputs.stills == 'true'
+        run: python3 tools/ci/cache_store.py merge "$RUNNER_TEMP"/prepared-image-shards/*
+
+      - name: Snapshot restored build-cache entries
+        if: >-
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+        continue-on-error: true
+        run: python3 tools/ci/cache_store.py snapshot "$RUNNER_TEMP/build-cache-before.json"
+
+      - *download-release-index
       - name: Build
         env:
           TBOOK_CACHE_REMOTE: '1'
+          TBOOK_CI_RELEASE_INDEX: ${{ runner.temp }}/release-cache/release-index.json
           GITHUB_TOKEN: ${{ github.token }}
-        run: ./tbook build ${{ matrix.target }} ${{ matrix.options }}
+          TARGET: ${{ matrix.target }}
+          BOOKS_JSON: ${{ toJSON(matrix.books) }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          python3 -c 'import json, os; books = json.loads(os.environ["BOOKS_JSON"]); assert books; print("\n".join(books))' > "$RUNNER_TEMP/selected-books"
+          mapfile -t books < "$RUNNER_TEMP/selected-books"
+          if [[ "$TARGET" == pdf || "$TARGET" == epub ]]; then
+            python3 tools/ci/stills.py --ensure-books "${books[@]}"
+            export TBOOK_STILLS_REQUIRE_CACHE=1
+          fi
+          args=()
+          for book in "${books[@]}"; do args+=(--book "$book"); done
+          ./tbook build "$TARGET" "${args[@]}" ${VARIANT:+--variant "$VARIANT"}
+
+      - name: Export added build-cache entries
+        id: cache-shard
+        if: >-
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+        continue-on-error: true
+        run: python3 tools/ci/cache_store.py export --baseline "$RUNNER_TEMP/build-cache-before.json" --out "$RUNNER_TEMP/build-cache-shard"
+
+      - name: Upload added build-cache entries
+        if: >-
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+          steps.cache-shard.outputs.entries != '' && steps.cache-shard.outputs.entries != '0'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-build-shard-${{ github.run_attempt }}-build-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/build-cache-shard
+          include-hidden-files: true
+          compression-level: 1
+          if-no-files-found: warn
+          retention-days: 1
 
       - name: Upload downloads (PDF, EPUB)
         if: matrix.target != 'html'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: books-dist-${{ matrix.name }}
           path: build/dist
@@ -248,7 +521,7 @@ jobs:
 
       - name: Upload HTML
         if: matrix.target == 'html'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: books-html-${{ matrix.name }}
           path: build/html
@@ -256,18 +529,21 @@ jobs:
           retention-days: 14
 
   viz:
-    name: Visualization browser tests (${{ matrix.shard }}/8)
-    needs: check
+    if: needs.plan.outputs.viz == 'true'
+    name: Visualization browser tests (${{ matrix.shard }})
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        # tools/node/viz-test.mjs --shard i/n runs every n-th suite of the sorted list; a shard without suites passes.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+      matrix: ${{ fromJSON(needs.plan.outputs.viz_matrix) }}
+    env:
+      TBOOK_TRURETURING_SHA: ${{ needs.plan.outputs.trureturing_sha }}
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
+      - *download-lock
+      - *use-lock
 
       - name: Set up the toolchain
         uses: ./.github/actions/setup
@@ -277,27 +553,36 @@ jobs:
           mdbook: 'false'
 
       - name: Visualization browser tests
-        if: hashFiles('tools/node/viz-test.mjs') != ''
-        run: node tools/node/viz-test.mjs --shard ${{ matrix.shard }}/8
+        env:
+          CI_ITEMS: ${{ toJSON(matrix.items) }}
+        run: node tools/node/viz-test.mjs --selection-env CI_ITEMS --report viz-reports/normal.json
+
+      - name: Upload exact browser results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-viz-${{ needs.plan.outputs.plan_attempt }}-normal-${{ matrix.batch }}
+          overwrite: true
+          path: viz-reports/normal.json
+          if-no-files-found: error
+          retention-days: 14
 
   viz-slow:
-    name: Visualization browser tests, slow frames (${{ matrix.shard }}/8)
-    # The same suites with an animation frame a second (VIZ_SLOW_FRAMES=1000): a suite that waits a fixed time
-    # for a transition or for playback passes on a fast runner and fails here (docs/PUBLISHING.md §4). Weekly and
-    # by hand only: a calling workflow (workflow_call) passes no input slow_frames, and its own schedule is not
-    # this workflow's (github.workflow_ref names the caller there), so it never runs viz-slow.
-    if: >-
-      (github.event_name == 'schedule' && contains(github.workflow_ref, '/.github/workflows/ci.yml@')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.slow_frames == true)
+    name: Visualization browser tests, slow frames (${{ matrix.shard }})
+    needs: plan
+    if: needs.plan.outputs.viz_slow == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+      matrix: ${{ fromJSON(needs.plan.outputs.slow_matrix) }}
+    env:
+      TBOOK_TRURETURING_SHA: ${{ needs.plan.outputs.trureturing_sha }}
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
+      - *download-lock
+      - *use-lock
 
       - name: Set up the toolchain
         uses: ./.github/actions/setup
@@ -307,21 +592,44 @@ jobs:
           mdbook: 'false'
 
       - name: Visualization browser tests (slow frames)
-        if: hashFiles('tools/node/viz-test.mjs') != ''
-        run: node tools/node/viz-test.mjs --slow --shard ${{ matrix.shard }}/8
+        env:
+          CI_ITEMS: ${{ toJSON(matrix.items) }}
+        run: node tools/node/viz-test.mjs --slow --selection-env CI_ITEMS --report viz-reports/slow.json
+
+      - name: Upload exact slow browser results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-viz-${{ needs.plan.outputs.plan_attempt }}-slow-${{ matrix.batch }}
+          overwrite: true
+          path: viz-reports/slow.json
+          if-no-files-found: error
+          retention-days: 14
 
   media:
+    if: needs.plan.outputs.media == 'true'
     name: Slides
-    needs: check
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
       actions: read
-      pages: read
+    env:
+      TBOOK_TRURETURING_SHA: ${{ needs.plan.outputs.trureturing_sha }}
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
+      - *download-lock
+      - *use-lock
+
+      - name: Materialize the complete selected plan
+        # toJSON escapes string newlines; the quoted here-document keeps data inert.
+        # The runner writes this script to disk, so payloads never enter exec arguments/env.
+        run: |
+          cat <<'TBOOK_PLAN_JSON' > "$RUNNER_TEMP/ci-plan.json"
+          ${{ toJSON(fromJSON(needs.plan.outputs.plan)) }}
+          TBOOK_PLAN_JSON
 
       - name: Set up the toolchain
         uses: ./.github/actions/setup
@@ -330,39 +638,62 @@ jobs:
           fonts: 'false'
           mdbook: 'false'
 
-      - name: Configure Pages
-        id: pages
-        continue-on-error: true
-        uses: actions/configure-pages@v6
-
-      - name: Restore the build cache (and use the Pages URL)
+      - name: Use the Pages URL for slide links and cache keys
         uses: ./.github/actions/build-cache
         with:
           mode: restore
-          pages-url: ${{ steps.pages.outputs.base_url }}
+          scope: none
+          pages-url: ${{ needs.plan.outputs.pages_url }}
 
-      - name: Find slide decks
-        id: decks
-        # Decks of the books that site.toml [books].hide does not hide.
-        run: |
-          decks="$(./tbook books --files 'slides/*/slides.*')"
-          if [ -n "$decks" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "No slide decks (books/*/slides/<deck>/slides.md of a book that site.toml [books].hide does not hide); skipping."
-          fi
+      - name: Snapshot restored build-cache entries
+        if: >-
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+        continue-on-error: true
+        run: python3 tools/ci/cache_store.py snapshot "$RUNNER_TEMP/build-cache-before.json"
 
-      - name: Build slides (HTML, browser checks, PDF)
-        if: steps.decks.outputs.present == 'true'
+      - *download-release-index
+      - name: Build slides (HTML, browser checks, optional PDF)
         env:
           TBOOK_CACHE_REMOTE: '1'
+          TBOOK_CI_RELEASE_INDEX: ${{ runner.temp }}/release-cache/release-index.json
           GITHUB_TOKEN: ${{ github.token }}
-        run: ./tbook build slides
+        run: python tools/ci/run.py slides --plan-file "$RUNNER_TEMP/ci-plan.json"
+
+      - name: Export added build-cache entries
+        id: cache-shard
+        if: >-
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+        continue-on-error: true
+        run: python3 tools/ci/cache_store.py export --baseline "$RUNNER_TEMP/build-cache-before.json" --out "$RUNNER_TEMP/build-cache-shard"
+
+      - name: Upload added build-cache entries
+        if: >-
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+          steps.cache-shard.outputs.entries != '' && steps.cache-shard.outputs.entries != '0'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-build-shard-${{ github.run_attempt }}-slides
+          path: ${{ runner.temp }}/build-cache-shard
+          include-hidden-files: true
+          compression-level: 0
+          if-no-files-found: warn
+          retention-days: 1
+
+      - name: Find slide PDFs
+        id: slide-pdfs
+        shell: bash
+        run: |
+          if compgen -G 'build/slides/*/*.pdf' >/dev/null; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Upload slide PDFs
-        if: steps.decks.outputs.present == 'true'
-        uses: actions/upload-artifact@v6
+        if: steps.slide-pdfs.outputs.available == 'true'
+        uses: actions/upload-artifact@v7
         with:
           name: slides-pdf
           path: build/slides/*/*.pdf
@@ -370,26 +701,25 @@ jobs:
           retention-days: 14
 
   films:
-    name: Films (${{ matrix.shard }}/4)
-    needs: check
-    # Pages and the release workflows render films on default-branch pushes and tags.
-    if: >-
-      !(github.event_name == 'push' &&
-      (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
-      startsWith(github.ref, 'refs/tags/')))
+    name: Films (${{ matrix.shard }})
+    needs: plan
+    # Default-branch/tag pushes leave films to Pages/release, as before.
+    if: needs.plan.outputs.films == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: read
       actions: read
-      pages: read
     strategy:
       fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
+      matrix: ${{ fromJSON(needs.plan.outputs.film_matrix) }}
+    env:
+      TBOOK_TRURETURING_SHA: ${{ needs.plan.outputs.trureturing_sha }}
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
+      - *download-lock
+      - *use-lock
 
       - name: Set up the toolchain
         uses: ./.github/actions/setup
@@ -399,20 +729,225 @@ jobs:
           mdbook: 'false'
           films: 'true'
 
-      - name: Configure Pages
-        id: pages
-        continue-on-error: true
-        uses: actions/configure-pages@v6
-
       - name: Restore the build cache (and use the Pages URL)
         uses: ./.github/actions/build-cache
         with:
           mode: restore
-          pages-url: ${{ steps.pages.outputs.base_url }}
+          scope: films
+          pages-url: ${{ needs.plan.outputs.pages_url }}
 
+      - name: Snapshot restored build-cache entries
+        if: >-
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+        continue-on-error: true
+        run: python3 tools/ci/cache_store.py snapshot "$RUNNER_TEMP/build-cache-before.json"
+
+      - *download-release-index
       - name: Build film shard
         env:
           TBOOK_CACHE_REMOTE: '1'
+          TBOOK_CI_RELEASE_INDEX: ${{ runner.temp }}/release-cache/release-index.json
           GITHUB_TOKEN: ${{ github.token }}
           TBOOK_FILMS: require
-        run: python tools/ci/films.py --shard ${{ matrix.shard }}/4
+          CI_ITEMS: ${{ toJSON(matrix.items) }}
+        run: python tools/ci/films.py --selection-env CI_ITEMS
+
+      - name: Export added build-cache entries
+        id: cache-shard
+        if: >-
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+        continue-on-error: true
+        env:
+          CI_ITEMS: ${{ toJSON(matrix.items) }}
+        run: python3 tools/ci/cache_store.py export --baseline "$RUNNER_TEMP/build-cache-before.json" --out "$RUNNER_TEMP/build-cache-shard" --include-films-env CI_ITEMS
+
+      - name: Upload added build-cache entries
+        if: >-
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+          steps.cache-shard.outputs.entries != '' && steps.cache-shard.outputs.entries != '0'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-build-shard-${{ github.run_attempt }}-films-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/build-cache-shard
+          include-hidden-files: true
+          compression-level: 0
+          if-no-files-found: warn
+          retention-days: 1
+
+  check:
+    name: Check
+    needs: [plan, validate, browser, stills, build, viz, viz-slow, media, films]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+      - name: Download current browser execution reports
+        if: needs.plan.outputs.viz == 'true' || needs.plan.outputs.viz_slow == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: tbook-viz-${{ needs.plan.outputs.plan_attempt }}-*
+          path: viz-reports
+      - name: Require every planned job to succeed
+        id: verified
+        # Preserve all needs outputs, including the complete original plan, in a file.
+        run: |
+          cat <<'TBOOK_NEEDS_JSON' > "$RUNNER_TEMP/ci-needs.json"
+          ${{ toJSON(needs) }}
+          TBOOK_NEEDS_JSON
+          python3 tools/ci/plan.py --verify --needs-file "$RUNNER_TEMP/ci-needs.json"
+      - name: Record successful normal coverage
+        if: needs.plan.outputs.publish == 'true' && contains(fromJSON(needs.plan.outputs.plan).profiles, 'normal')
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-coverage-normal
+          path: coverage/normal.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+      - name: Record successful slow coverage
+        if: needs.plan.outputs.publish == 'true' && contains(fromJSON(needs.plan.outputs.plan).profiles, 'slow')
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-coverage-slow
+          path: coverage/slow.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+      - name: Record successful film responsibility coverage
+        if: needs.plan.outputs.publish == 'true' && fromJSON(needs.plan.outputs.plan).coverage.films != null
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-coverage-films
+          path: coverage/films.json
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+
+      # Cache shards only become a trusted complete store after the planned work has succeeded.
+      # Restore the prior store here, rather than letting matrix jobs replace one another's additions.
+      - name: Restore the prior build store for aggregation
+        if: >-
+          steps.verified.outcome == 'success' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+          (needs.plan.outputs.build == 'true' || needs.plan.outputs.media == 'true' || needs.plan.outputs.films == 'true')
+        continue-on-error: true
+        uses: ./.github/actions/build-cache
+        with:
+          mode: restore
+          film-baseline: 'true'
+
+      - name: Download current build-cache shards separately
+        if: >-
+          steps.verified.outcome == 'success' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+          (needs.plan.outputs.build == 'true' || needs.plan.outputs.media == 'true' || needs.plan.outputs.films == 'true')
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: tbook-build-shard-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/build-cache-shards
+
+      - name: Download prepared images for the trusted aggregate
+        if: >-
+          steps.verified.outcome == 'success' && needs.plan.outputs.stills == 'true' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+        uses: actions/download-artifact@v8
+        with:
+          pattern: tbook-stills-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/build-cache-shards
+
+      - name: Merge verified complete build-cache entries
+        id: cache-merge
+        if: >-
+          steps.verified.outcome == 'success' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+          (needs.plan.outputs.build == 'true' || needs.plan.outputs.media == 'true' || needs.plan.outputs.films == 'true')
+        continue-on-error: true
+        run: python3 tools/ci/cache_store.py merge --prefer-imported "$RUNNER_TEMP"/build-cache-shards/*
+
+      - name: Save the aggregated build cache
+        if: >-
+          steps.verified.outcome == 'success' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+          steps.cache-merge.outputs.entries != '' && steps.cache-merge.outputs.entries != '0'
+        continue-on-error: true
+        uses: ./.github/actions/build-cache
+        with:
+          mode: save
+          # No publishing toolchain is installed in Check. Revalidate the merged entries without
+          # recalculating PDF keys from this runner's different font set.
+          prune: 'false'
+
+      - name: Publish the trusted build store
+        if: >-
+          steps.verified.outcome == 'success' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+          steps.cache-merge.outputs.entries != '' && steps.cache-merge.outputs.entries != '0'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-build-store
+          path: .cache/artifacts
+          include-hidden-files: true
+          compression-level: 1
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Save reusable film entries
+        if: >-
+          steps.verified.outcome == 'success' && needs.plan.outputs.films == 'true' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+          steps.cache-merge.outputs.entries != '' && steps.cache-merge.outputs.entries != '0'
+        uses: ./.github/actions/build-cache/save-media
+        with:
+          target: films
+
+      - name: Publish reusable films for pull requests
+        if: >-
+          steps.verified.outcome == 'success' && needs.plan.outputs.films == 'true' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+          steps.cache-merge.outputs.entries != '' && steps.cache-merge.outputs.entries != '0'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-film-store
+          path: .cache/artifacts/films
+          include-hidden-files: true
+          compression-level: 0
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Save the visualization image cache
+        if: >-
+          steps.verified.outcome == 'success' && needs.plan.outputs.stills == 'true' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+        uses: ./.github/actions/build-cache/save-media
+        with:
+          target: viz-stills
+      - name: Publish reusable visualization images
+        if: >-
+          steps.verified.outcome == 'success' && needs.plan.outputs.stills == 'true' &&
+          github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+        uses: actions/upload-artifact@v7
+        with:
+          name: tbook-image-store
+          path: .cache/artifacts/viz-stills
+          include-hidden-files: true
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
