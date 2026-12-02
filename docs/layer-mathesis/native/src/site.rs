@@ -1,10 +1,37 @@
+#![allow(unexpected_cfgs)]
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg(not(verus_keep_ghost))]
 use crate::{history, media, paper, proof, requests, util::*};
+#[cfg(not(verus_keep_ghost))]
 use serde_json::{json as value, Value};
+#[cfg(not(verus_keep_ghost))]
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
 };
+/// Replace an existing language index if its bytes match the redirect or its published digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures
+    allowed == (same_redirect || match published_digest {
+        Some(recorded) => recorded@ == actual_digest@,
+        None => false,
+    })
+))]
+pub fn can_replace_reading_page(
+    same_redirect: bool,
+    published_digest: Option<&str>,
+    actual_digest: &str,
+) -> bool {
+    same_redirect
+        || match published_digest {
+            Some(recorded) => recorded == actual_digest,
+            None => false,
+        }
+}
+
+#[cfg(not(verus_keep_ghost))]
 pub fn url(out: &Path, base: &str, path: &str) -> Result<Option<String>> {
     let path_no_slash = path.strip_suffix('/').unwrap_or(path);
     require(relative(path_no_slash), "invalid published material path")?;
@@ -18,6 +45,7 @@ pub fn url(out: &Path, base: &str, path: &str) -> Result<Option<String>> {
         None
     })
 }
+#[cfg(not(verus_keep_ghost))]
 pub fn emit(root: &Path, out: &Path) -> Result<Value> {
     let mapping = json(&safe(root, ".mathesis/book.json")?)?;
     let paper = json(&safe(root, "paper.json")?)?;
@@ -202,8 +230,10 @@ pub fn emit(root: &Path, out: &Path) -> Result<Value> {
             let page = safe(out, &format!("{lang}/index.html"))?;
             let text=format!("<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url={target}\"><a href=\"{target}\">Read the paper</a>\n");
             if page.exists() {
+                let bytes = fs::read(&page)?;
+                let catalogue = manifest["localized_catalogue_sha256"][lang].as_str();
                 require(
-                    fs::read_to_string(&page)? == text,
+                    can_replace_reading_page(bytes == text.as_bytes(), catalogue, &hash(&bytes)),
                     "built content conflicts with an old reading address",
                 )?;
             }
@@ -246,6 +276,7 @@ pub fn emit(root: &Path, out: &Path) -> Result<Value> {
     );
     Ok(materials)
 }
+#[cfg(not(verus_keep_ghost))]
 pub fn post_build(root: &Path, out: &Path) -> Result<Option<Value>> {
     if !root.join("docs/layer-mathesis/mathesis").is_file() {
         println!(

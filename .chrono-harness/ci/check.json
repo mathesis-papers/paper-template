@@ -81,6 +81,12 @@
           "test:template-manifest"
         ],
         "report_path": ".chrono-harness/state/book/check.json"
+      },
+      "reading-address": {
+        "tests": [
+          "test:site-media"
+        ],
+        "report_path": ".chrono-harness/state/reading-address/check.json"
       }
     },
     "shared_operations": {}

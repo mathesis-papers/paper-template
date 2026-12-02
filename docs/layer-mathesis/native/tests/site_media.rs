@@ -1,8 +1,43 @@
+#![allow(unexpected_cfgs)]
+#[cfg(verus_keep_ghost)]
+#[path = "../src/site.rs"]
+mod site;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg(test)]
 mod support;
+#[cfg(test)]
 use mathesis_layer::{history, media, paper, site, util::*};
+#[cfg(test)]
 use serde_json::{json as v, Value};
+#[cfg(test)]
 use std::{fs, process::Command};
+#[cfg(test)]
 use support::*;
+#[cfg_attr(verus_keep_ghost, verus_spec(requires actual))]
+fn expect_allowed(actual: bool) {
+    assert!(actual);
+}
+
+#[cfg_attr(not(verus_keep_ghost), test)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+fn existing_reading_page_requires_positive_ownership() {
+    expect_allowed(site::can_replace_reading_page(true, None, "redirect"));
+    expect_allowed(site::can_replace_reading_page(
+        false,
+        Some("catalogue"),
+        "catalogue",
+    ));
+    expect_allowed(!site::can_replace_reading_page(
+        false,
+        Some("catalogue"),
+        "edited",
+    ));
+    expect_allowed(!site::can_replace_reading_page(false, None, "unregistered"));
+}
+
+#[cfg(test)]
 fn built(root: &std::path::Path) -> (tempfile::TempDir, Value) {
     let out = tempfile::tempdir().unwrap();
     let manifest = v!({"schema":"trureturing-books.site.v1","site":{"repo":"mathesis-papers/adapter-fixture"},"books":[{"slug":"adapter-fixture","editions":[{"lang":"en","html":"adapter-fixture/en/"},{"lang":"zh","html":null}],"files":[],"media":{"viz":["step-triangle"],"films":[]}}]});
@@ -212,7 +247,7 @@ fn requests_are_selected_book_uses_with_no_proof_status() {
 #[test]
 fn migrated_collection_keeps_history_downloads_and_reading_addresses() {
     let t = fixture();
-    let (out, _) = built(t.path());
+    let (out, mut manifest) = built(t.path());
     let name = "versions/v1/paper.pdf";
     put(t.path(), name, "old snapshot");
     save(
@@ -233,6 +268,10 @@ fn migrated_collection_keeps_history_downloads_and_reading_addresses() {
         v!(digest(&t.path().join("manuscript/original-source.archive")).unwrap());
     save(t.path(), ".mathesis/generated.json", &generated);
     put(out.path(), "adapter-fixture/en/index.html", "reading");
+    put(out.path(), "en/index.html", "localized library catalogue");
+    manifest["localized_catalogue_sha256"] =
+        v!({"en": digest(&out.path().join("en/index.html")).unwrap()});
+    save(out.path(), "manifest.json", &manifest);
     for _ in 0..2 {
         let materials = site::emit(t.path(), out.path()).unwrap();
         assert_eq!(
@@ -257,6 +296,7 @@ fn migrated_collection_keeps_history_downloads_and_reading_addresses() {
     assert!(site::emit(t.path(), out.path()).is_err());
     assert_eq!(snapshot(out.path()), before);
 }
+#[cfg(test)]
 fn publication(root: &std::path::Path, published: &Value) {
     let record = "versions/v1/publication/paper.json";
     save(root, record, published);
@@ -470,6 +510,7 @@ fn publication_alias_requires_exact_work_version_inventory_and_bytes() {
 #[cfg(unix)]
 #[test]
 fn media_symlink_and_published_symlink_paths_are_rejected() {
+    #[cfg(test)]
     use std::os::unix::fs::symlink;
     let t = fixture();
     let (out, _) = built(t.path());
@@ -478,7 +519,9 @@ fn media_symlink_and_published_symlink_paths_are_rejected() {
     symlink(other.path(), out.path().join("adapter-fixture/en")).unwrap();
     assert!(site::emit(t.path(), out.path()).is_err());
 }
+#[cfg(test)]
 const PAGE: &str = include_str!("fixtures/film-page.html");
+#[cfg(test)]
 fn work() -> Value {
     v!({"authors":[{"name":"First & Co"},{"name":"Second"}],"license":"CC-BY-4.0"})
 }

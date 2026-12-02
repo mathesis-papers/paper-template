@@ -9,7 +9,9 @@
     "verification",
     "maintenance",
     "book-tools",
-    "tbook"
+    "tbook",
+    "mathesis-site",
+    "site-media"
   ],
   "projects": [
     {
@@ -122,6 +124,66 @@
           "argv": [
             ".chrono-harness/verification/check.sh"
           ]
+        }
+      }
+    },
+    {
+      "id": "mathesis-site",
+      "language": "rust",
+      "path": "docs/layer-mathesis/native/src/site.rs",
+      "test_script": "site-media",
+      "actions": {
+        "verify": {
+          "operation": "verify.reading-address",
+          "tool": "verus",
+          "argv": [
+            "--crate-type=lib",
+            "--no-cheating",
+            "--no-external-by-default",
+            "--num-threads",
+            "2",
+            "--output-json",
+            "--compile",
+            "--emit=link={operation_state}/verify.reading-address.rlib,dep-info={operation_state}/verify.reading-address.rlib.d",
+            "docs/layer-mathesis/native/src/site.rs",
+            "-o",
+            "{operation_state}/verify.reading-address.rlib",
+            "-Zchecksum-hash-algorithm=sha256"
+          ],
+          "output_contract": {
+            "version": "0.2026.11.29.f823b28",
+            "commit": "f823b28ad5034dfc7cd88674241558cf543682e0"
+          }
+        }
+      }
+    },
+    {
+      "id": "site-media",
+      "language": "rust",
+      "path": "docs/layer-mathesis/native/tests/site_media.rs",
+      "tests_for": "mathesis-site",
+      "actions": {
+        "execute": {
+          "operation": "verify.reading-address-expectations",
+          "tool": "verus",
+          "argv": [
+            "--crate-type=lib",
+            "--no-cheating",
+            "--no-external-by-default",
+            "--num-threads",
+            "2",
+            "--output-json",
+            "--compile",
+            "--emit=link={operation_state}/verify.reading-address-expectations.rlib,dep-info={operation_state}/verify.reading-address-expectations.rlib.d",
+            "docs/layer-mathesis/native/tests/site_media.rs",
+            "-o",
+            "{operation_state}/verify.reading-address-expectations.rlib",
+            "-Zchecksum-hash-algorithm=sha256"
+          ],
+          "output_contract": {
+            "version": "0.2026.11.29.f823b28",
+            "commit": "f823b28ad5034dfc7cd88674241558cf543682e0"
+          }
         }
       }
     }
