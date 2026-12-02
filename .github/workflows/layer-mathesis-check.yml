@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: the-omega-institute/mathesis
-          ref: 55048672a6a06975ea8b588e2d4e93f374581cda
+          ref: 7f5206515b35c1a57609f388aa4e51fbe54191d6
           path: .cache/paper-harness-checker
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0

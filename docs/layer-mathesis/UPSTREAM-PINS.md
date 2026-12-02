@@ -58,22 +58,29 @@ satisfy this gate. See upstream `docs/FORMALIZATION-REQUESTS.md`.
 ## Executable paper harness pin
 
 The Mathesis-owned [asset lock](harness/harness.lock.json) selects admitted core
-`55048672a6a06975ea8b588e2d4e93f374581cda` (merged PR #188). Its exact official
+`7f5206515b35c1a57609f388aa4e51fbe54191d6` (merged PR #196). Its official
 `codeload.github.com/the-omega-institute/mathesis/tar.gz/<revision>` archive was
-downloaded on 2026-12-01: 11,035,197 bytes, SHA-256
-`1746a603982324a29c04be8ff8d50d73bbd9aa2a573f65b6e5491fa26db05161`.
-The selected native installer, shared preflight, guide, workflow and resource
-source members matched the clean donor at that revision. The layer's runnable
-asset CI checks out the same commit and Rust 1.95.0.
+downloaded on 2026-12-02 (11,067,489 bytes, SHA-256
+`517a95be52a474bf3aed0df6e93acde04c2759e00f4b7d51f1c519d121ac5062`).
+The complete native proof harness, its verifier and shared paper-origin source
+matched the clean donor at that revision. Both runnable asset and kernel
+acceptance CI check out the same commit and Rust 1.95.0.
 
-Relative to the previous `3e1873a…` pin, both workflow templates and both pinned
-Lean environment profiles have identical bytes. Keep their existing hashes;
-workflow revision placeholders resolve to the current core during installation.
-The lock additionally binds the three current core guides exported by
-`paper-init` and `paper-prepare`. Setup checks those actual exports and preserves
-different existing owner files through its conflict path. Upgrading an installed
-registry or guide requires owner maintenance; this pin does not rewrite authored
-targets, original proposal/audit packets, proof evidence or book pins.
+The native installer exported both profiles and all three guides at the new
+revision. Relative to the previous `55048672a6a06975ea8b588e2d4e93f374581cda`
+pin, the workflow templates and Lean environment profiles retain their original
+hashes. The exported `PROPOSITION.md` now includes the required bilingual
+proposal `reading` title. The workflow revision placeholders resolve to this
+core during initial installation. Setup checks the actual exports and requires
+owner maintenance for differing installed registry, guides and workflow files.
+
+Core PR #189 adds authenticated same-repository location continuity, including
+`paper-location` and `paper-init-at-location` within the delegated native paper
+CLI. Follow the exact owner maintenance and provider-evidence procedure in the
+[core contract](https://github.com/the-omega-institute/mathesis/blob/7f5206515b35c1a57609f388aa4e51fbe54191d6/docs/contract/36-paper-target-contributions.md).
+Existing target identity, source packets and original proof receipts are
+preserved by that protocol. Paper owners control updates to their installed
+harness workspaces and proof workflows.
 
 The published engineering reference remains Chrono Harness template **v0.1.9** at
 `7c8b0875776262b7004401285bac738c83e284df`, with official existing-project
