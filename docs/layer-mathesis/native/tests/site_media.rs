@@ -212,7 +212,7 @@ fn requests_are_selected_book_uses_with_no_proof_status() {
 #[test]
 fn migrated_collection_keeps_history_downloads_and_reading_addresses() {
     let t = fixture();
-    let (out, _) = built(t.path());
+    let (out, mut manifest) = built(t.path());
     let name = "versions/v1/paper.pdf";
     put(t.path(), name, "old snapshot");
     save(
@@ -233,6 +233,10 @@ fn migrated_collection_keeps_history_downloads_and_reading_addresses() {
         v!(digest(&t.path().join("manuscript/original-source.archive")).unwrap());
     save(t.path(), ".mathesis/generated.json", &generated);
     put(out.path(), "adapter-fixture/en/index.html", "reading");
+    put(out.path(), "en/index.html", "localized library catalogue");
+    manifest["localized_catalogue_sha256"] =
+        v!({"en": digest(&out.path().join("en/index.html")).unwrap()});
+    save(out.path(), "manifest.json", &manifest);
     for _ in 0..2 {
         let materials = site::emit(t.path(), out.path()).unwrap();
         assert_eq!(

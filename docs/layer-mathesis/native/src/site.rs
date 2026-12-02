@@ -202,8 +202,10 @@ pub fn emit(root: &Path, out: &Path) -> Result<Value> {
             let page = safe(out, &format!("{lang}/index.html"))?;
             let text=format!("<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url={target}\"><a href=\"{target}\">Read the paper</a>\n");
             if page.exists() {
+                let bytes = fs::read(&page)?;
+                let catalogue = manifest["localized_catalogue_sha256"][lang].as_str();
                 require(
-                    fs::read_to_string(&page)? == text,
+                    bytes == text.as_bytes() || catalogue.is_some_and(|sha| sha == hash(&bytes)),
                     "built content conflicts with an old reading address",
                 )?;
             }
