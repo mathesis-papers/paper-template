@@ -12,7 +12,7 @@ permissions:
   contents: read
 jobs:
   prepare:
-    if: github.repository != 'mathesis-papers/paper-template'
+    if: github.repository_id != '1455220077'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:

@@ -293,7 +293,7 @@ inventory are retained before assertions. The passing non-credit receipt is
 written only after every assertion. Ordinary native tests do not select this
 fixture or install external tools.
 
-Only `mathesis-papers/paper-template` opts in through the existing **Runnable
+Only `the-omega-institute/mathesis-paper-template` opts in through the existing **Runnable
 paper harness assets** job in `layer-mathesis-check.yml`, reusing that job's native
 target and pinned Core 550 checkout. The job verifies the official Mise Linux
 archive hash from the [2026.12.0 release](https://github.com/jdx/mise/releases/tag/v2026.12.0),

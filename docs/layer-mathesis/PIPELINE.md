@@ -22,7 +22,7 @@ are separate from the current paper mapping and establish no proof coverage.
 The publisher selects one exact public CC-BY-4.0 collected-paper version and
 renders it with the existing `sdk/catalog` snapshot/fetch/render process. The
 adapter consumes that rendered `papers/<repository-name>/` directory offline.
-A new repository is created from `mathesis-papers/paper-template`; an existing
+A new repository is created from `the-omega-institute/mathesis-paper-template`; an existing
 books repository can instead install the layer:
 
 ```sh
