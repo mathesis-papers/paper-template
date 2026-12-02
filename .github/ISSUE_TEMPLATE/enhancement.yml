@@ -1,5 +1,5 @@
-name: 改进建议
-description: 提议功能、工作流或仓库维护改进。
+name: 提出改进
+description: 提出新功能、工程任务或跨仓路线图。
 labels: [enhancement]
 title: "feat: "
 body:
@@ -13,8 +13,9 @@ body:
   - type: textarea
     id: proposal
     attributes:
-      label: 建议方案与范围
-      description: 说明预期结果、受影响对象和上游模板或下游书库的归属。
+      label: 验收项
+      description: '在方框后写出使用方能验证的结果，以及受影响的上游模板或下游书库，每项单独一行。例如 `- [ ] 新建仓库的 Issue 表单显示验收项`。'
+      value: '- [ ] '
     validations:
       required: true
   - type: textarea
