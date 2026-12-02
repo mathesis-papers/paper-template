@@ -1,7 +1,7 @@
 # Independent Mathesis layer. Upstream template.toml stays upstream-owned.
 [template]
 name = "mathesis"
-repo = "mathesis-papers/paper-template"
+repo = "the-omega-institute/mathesis-paper-template"
 version = "0.8.8"
 tag_prefix = "mathesis-"
 [managed]

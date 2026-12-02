@@ -32,7 +32,7 @@ jobs:
     name: Generated template exact proof and rejection
     # The layer is distributed to paper repositories. They must not acquire a
     # second Mathlib environment build on their ordinary pushes or proof PRs.
-    if: github.repository == 'mathesis-papers/paper-template'
+    if: github.repository_id == '1455220077'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:

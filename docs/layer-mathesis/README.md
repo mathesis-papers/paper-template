@@ -9,7 +9,7 @@ slides and video reuse that same content. It does not fork the
 books template. The maintainer of upstream remains loning.
 
 `template.toml` and `template-manifest.json` belong to upstream.
-`template.d/mathesis.toml` names `mathesis-papers/paper-template` and tracks the
+`template.d/mathesis.toml` names `the-omega-institute/mathesis-paper-template` and tracks the
 layer version; `template.d/mathesis.manifest.json` hashes only its managed files.
 Run `./tbook template status|update` for both. Weekly `template-sync` discovers
 the layer and opens its own `template-update/mathesis/<version>` PR. Layer

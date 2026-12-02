@@ -4,6 +4,8 @@
 
 - Preserve collected reading URLs when the book publisher records the SHA-256 of its localized catalogue. An existing redirect remains valid. If the language digest is absent or differs, a conflicting page is preserved and the build reports its original error.
 
+- Download the Mathesis layer and publish its catalogue using the transferred template repository. Use its permanent GitHub ID to select template checks and paper publication jobs.
+
 ## [0.8.7] - 2026-12-02
 
 - Refresh the bundled native paper harness to Mathesis core `7f5206515b35c1a57609f388aa4e51fbe54191d6` and its verified official archive. Export the corrected proposition worksheet including the bilingual proposal `reading.title`, align the runnable asset and kernel acceptance checkouts, and expose authenticated same-repository location continuity through the existing delegated paper CLI. Existing author-controlled workspaces use protected owner maintenance.
