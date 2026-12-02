@@ -87,6 +87,12 @@
           "test:site-media"
         ],
         "report_path": ".chrono-harness/state/reading-address/check.json"
+      },
+      "publication": {
+        "tests": [
+          "test:harness-projections"
+        ],
+        "report_path": ".chrono-harness/state/publication/check.json"
       }
     },
     "shared_operations": {}
