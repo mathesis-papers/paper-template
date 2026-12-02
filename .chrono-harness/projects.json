@@ -42,22 +42,22 @@
       "actions": {
         "execute": {
           "operation": "test.tbook",
-          "tool": "bash",
+          "tool": "mise",
           "argv": [
-            "tbook",
-            "test",
+            "run",
+            "harness-check",
             "--base",
             "{base}"
           ]
         },
         "manifest": {
-          "operation": "check.template-manifest",
+          "operation": "inspect.installed-templates",
           "tool": "bash",
           "argv": [
             "tbook",
             "template",
-            "manifest",
-            "--check"
+            "list",
+            "--json"
           ]
         }
       }
@@ -104,8 +104,8 @@
             "-Zchecksum-hash-algorithm=sha256"
           ],
           "output_contract": {
-            "version": "0.2026.04.24.f8e1704",
-            "commit": "f8e17045c4ac17a02e566b8997070f2eecc255be"
+            "version": "0.2026.11.29.f823b28",
+            "commit": "f823b28ad5034dfc7cd88674241558cf543682e0"
           }
         }
       }
