@@ -1,5 +1,9 @@
 # Mathesis layer changelog
 
+## [0.8.7] - 2026-12-02
+
+- Refresh the bundled native paper harness to Mathesis core `7f5206515b35c1a57609f388aa4e51fbe54191d6` and its verified official archive. Export the corrected proposition worksheet including the bilingual proposal `reading.title`, align the runnable asset and kernel acceptance checkouts, and expose authenticated same-repository location continuity through the existing delegated paper CLI. Existing author-controlled workspaces use protected owner maintenance.
+
 ## [0.8.6] - 2026-12-02
 
 - Adopt books v1.31.0. The template hides its reference books, so downstream proof-only changes with no book consumers schedule zero books unit tests and browser shards.
