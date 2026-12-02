@@ -596,6 +596,31 @@ fn fill_imports_every_frozen_byte_and_refuses_partial_overwrite() {
     for slug in ["example-monograph", "example-primer"] {
         put(root, &format!("books/{slug}/book.toml"), "[book]\n");
     }
+    // A combined template already declares its machine registry. Its own rows
+    // are preserved when fill records the new publication inputs.
+    let template = fs::read_to_string(root.join("template.toml"))
+        .unwrap()
+        .replace("paths=['tools/'", "paths=['.chrono-harness/','tools/'");
+    put(root, "template.toml", template);
+    let mut upstream = json(&root.join("template-manifest.json")).unwrap();
+    for path in [
+        ".chrono-harness/config.json",
+        ".chrono-harness/FILEMAP.json",
+    ] {
+        upstream["files"][path] = v!({});
+    }
+    save(root, "template-manifest.json", &upstream);
+    save(
+        root,
+        ".chrono-harness/config.json",
+        &v!({"registries":{"filemap":".chrono-harness/FILEMAP.json"}}),
+    );
+    let site_row = v!({"path":"site.toml","owner":"publication","surface":"product","cost":"unmeasured","edges":[{"kind":"test-execution","to":"test:tbook"}]});
+    save(
+        root,
+        ".chrono-harness/FILEMAP.json",
+        &v!({"schema_version":2,"files":[site_row,{"path":"docs/layer-mathesis/native/src/paper.rs"}],"execution_plans":{"test:tbook":{}}}),
+    );
     assert_eq!(errors(root), "");
     let references = snapshot(&root.join("books"));
     let paper = json(&source.path().join("paper.json")).unwrap();
@@ -615,6 +640,21 @@ fn fill_imports_every_frozen_byte_and_refuses_partial_overwrite() {
         )
     };
     let source_before = snapshot(source.path());
+    let registry_path = ".chrono-harness/FILEMAP.json";
+    let original_registry = json(&root.join(registry_path)).unwrap();
+    let mut duplicate = original_registry.clone();
+    duplicate["files"]
+        .as_array_mut()
+        .unwrap()
+        .push(site_row.clone());
+    save(root, registry_path, &duplicate);
+    let untouched = snapshot(root);
+    assert!(run()
+        .unwrap_err()
+        .to_string()
+        .contains("duplicate FILEMAP path"));
+    assert_eq!(snapshot(root), untouched);
+    save(root, registry_path, &original_registry);
     run().unwrap();
     assert_eq!(source_before, snapshot(source.path()));
     for (name, bytes) in references {
@@ -649,6 +689,49 @@ fn fill_imports_every_frozen_byte_and_refuses_partial_overwrite() {
             .is_file());
     }
     assert_eq!(errors(root), "");
+    let filemap = json(&root.join(".chrono-harness/FILEMAP.json")).unwrap();
+    let rows = array(&filemap["files"]).unwrap();
+    assert_eq!(
+        rows.iter().find(|r| r["path"] == "site.toml"),
+        Some(&site_row)
+    );
+    assert_eq!(
+        filemap["execution_plans"],
+        original_registry["execution_plans"]
+    );
+    let frozen_source = rows
+        .iter()
+        .find(|r| r["path"] == "manuscript/source.tex")
+        .unwrap();
+    assert!(frozen_source.get("verification").is_none());
+    let generated_book = rows
+        .iter()
+        .find(|r| r["path"] == "books/adapter-fixture/book.toml")
+        .unwrap();
+    assert_eq!(
+        generated_book["verification"],
+        v!({"role":"data","roots":[]})
+    );
+    for path in strings(&manifest["generated_paths"])
+        .unwrap()
+        .into_iter()
+        .chain([".mathesis/generated.json", ".mathesis/book.json"].map(String::from))
+        .chain(
+            snapshot(&root.join("books/adapter-fixture"))
+                .into_keys()
+                .map(|p| format!("books/adapter-fixture/{p}")),
+        )
+    {
+        let row = rows
+            .iter()
+            .find(|row| row["path"] == path)
+            .unwrap_or_else(|| panic!("missing registered paper input {path}"));
+        assert_eq!(row["owner"], "publication");
+        assert!(array(&row["edges"])
+            .unwrap()
+            .iter()
+            .any(|e| e["to"] == "test:tbook"));
+    }
     let before = snapshot(root);
     assert!(run().is_err());
     assert_eq!(snapshot(root), before);

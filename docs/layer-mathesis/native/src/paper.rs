@@ -5,7 +5,11 @@ use crate::{
     util::*,
 };
 use serde_json::{json as value, Value};
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
 pub const REQUIRED: [&str; 5] = [
     "paper.json",
     "CITATION.cff",
@@ -283,6 +287,84 @@ pub struct Fill<'a> {
     pub repository: &'a str,
     pub short_slug_reason: Option<&'a str>,
 }
+/// Fill owns the book skeleton and imports the exact paths in the publisher's
+/// inventory. Retain the host's existing records and publication test edges.
+fn filled_registry<'a>(
+    root: &Path,
+    frozen: &[String],
+    book_paths: impl Iterator<Item = &'a String>,
+) -> Result<Option<(PathBuf, Value)>> {
+    let config = safe(root, ".chrono-harness/config.json")?;
+    if !present(&config) {
+        return Ok(None);
+    }
+    let config = json(&config)?;
+    let path = safe(root, string(&config["registries"]["filemap"])?)?;
+    let mut registry = json(&path)?;
+    require(
+        registry["schema_version"] == 2,
+        "unsupported publication FILEMAP",
+    )?;
+    let rows = registry["files"]
+        .as_array_mut()
+        .ok_or_else(|| invalid("FILEMAP requires file rows"))?;
+    let mut existing = BTreeSet::new();
+    for row in rows.iter() {
+        require(
+            existing.insert(string(&row["path"])?.to_owned()),
+            "duplicate FILEMAP path",
+        )?;
+    }
+    let publication = rows
+        .iter()
+        .find(|row| row["path"] == "site.toml")
+        .ok_or_else(|| invalid("FILEMAP omits the publication site.toml"))?;
+    let owner = string(&publication["owner"])?.to_owned();
+    let checks: Vec<_> = array(&publication["edges"])?
+        .iter()
+        .filter(|edge| edge["kind"] == "test-execution")
+        .cloned()
+        .collect();
+    require(
+        !checks.is_empty(),
+        "site.toml has no registered publication check",
+    )?;
+    let adapter = "docs/layer-mathesis/native/src/paper.rs";
+    require(
+        existing.contains(adapter),
+        "FILEMAP omits the Mathesis paper adapter",
+    )?;
+    let metadata = [".mathesis/generated.json", ".mathesis/book.json"];
+    let imports = frozen
+        .iter()
+        .map(String::as_str)
+        .chain(metadata)
+        .map(|name| (name, true));
+    for (name, imported) in imports.chain(book_paths.map(|path| (path.as_str(), false))) {
+        if !existing.insert(name.to_owned()) {
+            continue;
+        }
+        let mut edges = checks.clone();
+        if imported {
+            edges.push(value!({"kind":"runtime-input","to":format!("file:{adapter}")}));
+        }
+        let mut row = value!({
+            "path": name,
+            "owner": owner,
+            "surface": if name.ends_with(".md") { "documentation" } else { "product" },
+            "cost": "unmeasured",
+            "edges": edges
+        });
+        // The publisher can freeze arbitrary research programs alongside the
+        // paper. An inventory hash alone supplies no verification contract.
+        if !imported || REQUIRED.contains(&name) || metadata.contains(&name) {
+            row["verification"] = value!({ "role": "data", "roots": [] });
+        }
+        rows.push(row);
+    }
+    rows.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+    Ok(Some((path, registry)))
+}
 pub fn fill(layer: &Layer, root: &Path, args: Fill<'_>) -> Result<()> {
     let p = projection(layer, args.source)?;
     let work = &p.paper["work"];
@@ -352,6 +434,24 @@ pub fn fill(layer: &Layer, root: &Path, args: Fill<'_>) -> Result<()> {
     let book = render(&skeleton.join("book.toml.in"), &values)?;
     toml::from_str::<toml::Value>(&site)?;
     toml::from_str::<toml::Value>(&book)?;
+    let prefix = format!("books/{}/", args.slug);
+    let mut book_files = BTreeMap::from([(format!("{prefix}book.toml"), book)]);
+    let heading = fs::read_to_string(skeleton.join("README.md.in"))?;
+    for (lang, title) in [("zh", args.title_zh), ("en", args.title_en)] {
+        book_files.insert(
+            format!("{prefix}{lang}/README.md"),
+            heading.replace("{{TITLE}}", title),
+        );
+        book_files.insert(
+            format!("{prefix}{lang}/SUMMARY.md"),
+            format!("# Summary\n\n[{title}](README.md)\n"),
+        );
+    }
+    for name in strings(&rules["empty_media"])? {
+        book_files.insert(format!("{prefix}{name}/.gitkeep"), String::new());
+    }
+    let viz = format!("{prefix}viz/visualizations.json");
+    let registry = filled_registry(root, &names, book_files.keys().chain(std::iter::once(&viz)))?;
     for name in names
         .iter()
         .map(String::as_str)
@@ -362,25 +462,11 @@ pub fn fill(layer: &Layer, root: &Path, args: Fill<'_>) -> Result<()> {
         fs::copy(safe(args.source, name)?, dest)?;
     }
     write(&root.join("site.toml"), site)?;
-    fs::create_dir_all(&book_dir)?;
-    write(&book_dir.join("book.toml"), book)?;
-    for (lang, title) in [("zh", args.title_zh), ("en", args.title_en)] {
-        let edition = book_dir.join(lang);
-        fs::create_dir(&edition)?;
-        write(
-            &edition.join("README.md"),
-            fs::read_to_string(skeleton.join("README.md.in"))?.replace("{{TITLE}}", title),
-        )?;
-        write(
-            &edition.join("SUMMARY.md"),
-            format!("# Summary\n\n[{title}](README.md)\n"),
-        )?;
-    }
-    for name in strings(&rules["empty_media"])? {
-        write(&book_dir.join(name).join(".gitkeep"), "")?;
+    for (path, content) in book_files {
+        write(&safe(root, &path)?, content)?;
     }
     write_json(
-        &book_dir.join("viz/visualizations.json"),
+        &safe(root, &viz)?,
         &value!({"version":1,"visualizations":[]}),
     )?;
     let mut mapping = value!({"book":args.slug,"work":work["work"],"version":work["current_version"],"titles":{"zh":args.title_zh,"en":args.title_en},"stage":"skeleton","results":{},"pending_claims":p.nodes.iter().map(|n| n["identity"].clone()).collect::<Vec<_>>()});
@@ -394,6 +480,12 @@ pub fn fill(layer: &Layer, root: &Path, args: Fill<'_>) -> Result<()> {
         write(
             &project,
             format!("{}\n\n@docs/layer-mathesis/PROJECT.md\n", text.trim_end()),
+        )?;
+    }
+    if let Some((path, registry)) = registry {
+        write(
+            &path,
+            [serde_json::to_vec_pretty(&registry)?, vec![b'\n']].concat(),
         )?;
     }
     front(root)?;
